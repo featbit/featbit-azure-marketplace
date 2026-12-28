@@ -41,6 +41,22 @@ variable "resource_group_name" {
   }
 }
 
+variable "ingress_hostnames" {
+  type        = object({ ui = string, api = string, eval = string })
+  description = "Optional private UI, API and Evaluation Server hostnames. Each custom hostname gets its own private DNS zone."
+  default     = null
+  validation {
+    condition = var.ingress_hostnames == null ? true : (
+      length(distinct(values(var.ingress_hostnames))) == 3 &&
+      alltrue([for host in values(var.ingress_hostnames) :
+        can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", host)) &&
+        try(length(host) <= 253, false)
+      ])
+    )
+    error_message = "Use three distinct lowercase DNS hostnames without schemes, ports or paths."
+  }
+}
+
 variable "aks_node_count" {
   type        = number
   description = "Number of Linux nodes in the AKS system pool."

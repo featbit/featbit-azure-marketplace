@@ -17,9 +17,9 @@ output "marketplace" {
   value = {
     cluster       = azurerm_kubernetes_cluster.test.name
     ingress_class = "nginx"
-    ui_host       = "ui.${azurerm_private_dns_zone.zone["app"].name}"
-    api_host      = "api.${azurerm_private_dns_zone.zone["app"].name}"
-    eval_host     = "eval.${azurerm_private_dns_zone.zone["app"].name}"
+    ui_host       = local.ingress_hosts.ui
+    api_host      = local.ingress_hosts.api
+    eval_host     = local.ingress_hosts.eval
     postgres      = { host = azurerm_postgresql_flexible_server.test.fqdn, port = 5432, database = "featbit", username = "featbitapp", ssl = "VerifyFull" }
     tier          = var.enable_redis ? "Standard" : "Standalone"
     redis = var.enable_redis ? {

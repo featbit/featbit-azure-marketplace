@@ -55,6 +55,23 @@ The group check should return `false`. Edit `terraform.tfvars` to match the veri
 
 Before provisioning, uncomment only the sizes you want to change in `terraform.tfvars`. The [example](terraform-src/terraform.tfvars.example) shows the defaults from [variables.tf](terraform-src/variables.tf). Use at least two [AKS system pool nodes](https://learn.microsoft.com/azure/aks/use-system-pools) with at least 4 vCPUs and 4 GiB RAM each. B-series VMs are unsupported. Allow enough spare capacity for FeatBit after system workloads. Leave `aks_os_disk_size_gb` unset for automatic sizing. PostgreSQL storage is in MiB, so use `65536` for 64 GiB. If you enable Redis, choose a SKU that supports [`NoCluster`](https://learn.microsoft.com/azure/redis/architecture) with high availability disabled. Review the plan carefully before resizing existing resources, as some changes require replacement.
 
+### Optional HTTPS with Cloudflare DNS-01
+
+For a private test under a domain you control, set the following in `terraform.tfvars` **before** planning. Replace the three example names. Keep the default `.test` names if you are using an internal CA or a local HTTP smoke test.
+
+```hcl
+ingress_hostnames = {
+  ui   = "test-ui.example.com"
+  api  = "test-api.example.com"
+  eval = "test-els.example.com"
+}
+enable_cloudflare_tls = true
+```
+
+Azure Private DNS creates one zone per custom hostname, each pointing to `10.82.0.240`. This adds two zones to the default configuration and keeps other names under the parent domain resolvable. No public A records or public ingress are needed. Leave `enable_cloudflare_tls` off to supply your own TLS Secrets.
+
+With this option on, Terraform outputs a [cert-manager manifest](terraform-src/cloudflare-tls.tf). Complete [the certificate step](#issue-the-certificates) after preparing AKS. Let's Encrypt validates temporary public TXT records through [DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge) and publishes the certificate names in [Certificate Transparency logs](https://letsencrypt.org/docs/ct-logs/).
+
 ## 2. Review and provision
 
 ```powershell
@@ -100,15 +117,60 @@ if ($e.redis_name) {
 
 An authentication-required response is expected because this probe sends no key. A timeout, DNS failure or certificate error needs investigation. The application install tests authenticated access.
 
+### Issue the certificates
+
+Run this section only for `enable_cloudflare_tls = true`. Use the same PowerShell session and isolated kubeconfig from step 3. On this fresh test cluster, install [cert-manager](https://cert-manager.io/docs/installation/helm/) once. The public resolvers let its [DNS self-check](https://cert-manager.io/docs/configuration/acme/dns01/) see the validation records outside the private zones. Allow outbound DNS to these resolvers and HTTPS to Cloudflare and Let's Encrypt.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$dnsArgs = @(
+    '--set', 'crds.enabled=true',
+    '--set-string', 'extraArgs[0]=--dns01-recursive-nameservers-only',
+    '--set-string', 'extraArgs[1]=--dns01-recursive-nameservers=1.1.1.1:53\,1.0.0.1:53'
+)
+helm install cert-manager cert-manager --repo https://charts.jetstack.io --version v1.22.0 `
+  --kubeconfig $k[1] --namespace cert-manager --create-namespace --wait --timeout 5m @dnsArgs
+kubectl @k create namespace featbit --dry-run=client -o yaml | kubectl @k apply -f -
+```
+
+Create a dedicated [Cloudflare API token](https://cert-manager.io/docs/configuration/acme/dns01/cloudflare/) with **Zone DNS Edit** and **Zone Zone Read** for the relevant public zone only. This grants DNS write access across that zone. Limit access to Secrets in the test namespace. Enter the token at the hidden prompt once. Keep it out of Terraform, command arguments and Git.
+
+```powershell
+$token = Read-Host 'Cloudflare DNS token' -AsSecureString
+try {
+    if (!$token.Length) { throw 'Empty Cloudflare token' }
+    @{
+        apiVersion = 'v1'
+        kind = 'Secret'
+        metadata = @{ name = 'cloudflare-dns-token' }
+        stringData = @{ 'api-token' = [Net.NetworkCredential]::new('', $token).Password }
+    } | ConvertTo-Json -Compress | kubectl @k -n featbit create -f -
+} finally {
+    $token.Dispose()
+}
+```
+
+Review the hostnames first. Applying this manifest requests **live** certificates. Keep cert-manager and its token available for automatic renewal. To retry, rerun just this block.
+
+```powershell
+terraform output marketplace
+terraform output -json cloudflare_tls | kubectl @k -n featbit apply -f -
+kubectl @k -n featbit wait --for=condition=Ready issuer/featbit-letsencrypt --timeout=2m
+kubectl @k -n featbit wait --for=condition=Ready certificate/featbit-ui-tls certificate/featbit-api-tls certificate/featbit-els-tls --timeout=10m
+```
+
+Wait for all three certificates before installing FeatBit. If issuance stalls, inspect `kubectl @k -n featbit get issuer,certificate,certificaterequest,orders.acme.cert-manager.io,challenges.acme.cert-manager.io` and check DNS, token permissions and egress.
+
 ## 4. Install from Marketplace
 
 Use the preview link while the offer is in Preview, or the Marketplace listing after launch. Select **FeatBit Free**, the target subscription, the test resource group and the cluster shown above. Leave the extension name as `featbit`.
 
 | Form field | Value |
 | --- | --- |
-| UI / API / Evaluation hostnames | `ui.featbit.test`, `api.featbit.test`, `eval.featbit.test` |
+| UI / API / Evaluation hostnames | Copy `ui_host`, `api_host` and `eval_host` from `terraform output marketplace`. |
 | Ingress class | `nginx` |
-| HTTPS | For a loopback-only smoke test see below. For HTTPS use trusted certificates for all three names and matching TLS Secrets in namespace `featbit`. |
+| HTTPS | Enable **Use HTTPS**. The cert-manager step creates the three default TLS Secrets in `featbit`. If supplying your own certificates, enter your matching Secret names. For the HTTP-only smoke test, see step 5. |
 | PostgreSQL | Use the output hostname on port 5432, database `featbit`, user `featbitapp`, your saved app password and `VerifyFull`. Never enter the server admin password. |
 | Standard | Use the normal Redis hostname from the output, port 10000, TLS enabled and an access key from your Managed Redis resource in the Azure portal. Keep keys private. |
 | Standalone | If Redis was omitted, explicitly select Standalone in the form. |
@@ -119,7 +181,22 @@ Review the price and the selected resources before creating the extension. A Mar
 
 Private DNS resolves inside the VNet. The example creates no VPN, peering or publicly accessible app endpoint. For an end-to-end ingress test, use a client with private routing and DNS resolution to `10.82.0.240`. For HTTPS, the portal defaults to `featbit-ui-tls`, `featbit-api-tls` and `featbit-els-tls`. Use a trusted internal CA for the test names or adapt the DNS names and certificates to your domain.
 
-For a short local demo without VPN or certificates, choose **Use HTTPS off** in the installer, use disposable credentials only and temporarily map the three names to loopback in your workstation's hosts file.
+### HTTPS and secure WebSockets
+
+With private routing, open the UI hostname from `terraform output marketplace` over HTTPS. Traefik terminates TLS on port 443. The SDK event URL uses `https://<eval_host>` and the streaming base URL uses `wss://<eval_host>`. Both use the Evaluation Server certificate. All clients need a path to the private ingress.
+
+For an HTTPS test from a laptop without VPN, temporarily add the printed line to your hosts file, keep the tunnel open and visit the printed UI URL. This bypasses Azure Private DNS and the load balancer. Use the real hostnames for certificate checks.
+
+```powershell
+$m = terraform output -json marketplace | ConvertFrom-Json
+"127.0.0.1 $($m.ui_host) $($m.api_host) $($m.eval_host)"
+"https://$($m.ui_host)"
+kubectl @k -n traefik port-forward --address 127.0.0.1 service/traefik 443:443
+```
+
+### HTTP smoke test with the default names
+
+Use this shortcut only with the default `.test` names. Keep HTTPS enabled on `.dev` domains. For a local HTTP test, turn off **Use HTTPS** in the installer, use disposable credentials and temporarily map the three names to loopback in your workstation's hosts file.
 
 ```text
 127.0.0.1 ui.featbit.test api.featbit.test eval.featbit.test
@@ -137,6 +214,8 @@ Local port 80 must be available. Keep the tunnel open and visit `http://ui.featb
 * Record the bundle, plan, topology, test results and any missing steps. Exclude credentials. If reusing the database for another test, skip schema initialization.
 
 ## 6. Clean up the disposable environment
+
+If you enabled Cloudflare TLS, let outstanding DNS challenges finish and revoke the dedicated Cloudflare token when retiring the cluster. Terraform does not revoke external credentials.
 
 Stop the tunnel and remove the temporary hosts entries. Uninstall the FeatBit extension in AKS **Extensions + applications** and confirm any paid subscription is stopped. Remove the ingress service first so AKS can release the load balancer.
 

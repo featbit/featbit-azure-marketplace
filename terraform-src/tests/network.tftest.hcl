@@ -3,9 +3,11 @@ mock_provider "azurerm" {}
 mock_provider "random" {}
 
 variables {
-  tenant_id       = "11111111-2222-3333-4444-555555555555"
-  subscription_id = "66666666-7777-8888-9999-000000000000"
-  operator_ipv4   = "192.0.2.14"
+  tenant_id             = "11111111-2222-3333-4444-555555555555"
+  subscription_id       = "66666666-7777-8888-9999-000000000000"
+  operator_ipv4         = "192.0.2.14"
+  ingress_hostnames     = null
+  enable_cloudflare_tls = false
 }
 
 run "standard" {
@@ -50,6 +52,11 @@ run "standard" {
   assert {
     condition = (
       length(azurerm_private_dns_a_record.ingress) == 3 &&
+      output.cloudflare_tls == null &&
+      output.marketplace.ui_host == "ui.featbit.test" &&
+      output.marketplace.api_host == "api.featbit.test" &&
+      output.marketplace.eval_host == "eval.featbit.test" &&
+      azurerm_private_dns_a_record.ingress["eval"].name == "eval" &&
       alltrue([for r in azurerm_private_dns_a_record.ingress : one(r.records) == local.ingress_ip]) &&
       yamldecode(file("traefik.yaml")).service.annotations["service.beta.kubernetes.io/azure-load-balancer-internal"] == "true" &&
       yamldecode(file("traefik.yaml")).service.annotations["service.beta.kubernetes.io/azure-load-balancer-ipv4"] == local.ingress_ip &&
@@ -57,6 +64,60 @@ run "standard" {
     )
     error_message = "Private ingress, DNS, and the installer must agree."
   }
+}
+
+run "private_hostnames" {
+  command = plan
+  variables {
+    enable_cloudflare_tls = true
+    ingress_hostnames = {
+      ui   = "test-ui.example.com"
+      api  = "test-api.example.com"
+      eval = "test-els.example.com"
+    }
+  }
+  assert {
+    condition = (
+      output.marketplace.ui_host == var.ingress_hostnames.ui &&
+      output.marketplace.api_host == var.ingress_hostnames.api &&
+      output.marketplace.eval_host == var.ingress_hostnames.eval &&
+      length(azurerm_private_dns_zone_virtual_network_link.link) == 5 &&
+      alltrue([for key, host in var.ingress_hostnames :
+        azurerm_private_dns_a_record.ingress[key].zone_name == host &&
+        azurerm_private_dns_a_record.ingress[key].name == "@" &&
+        one(azurerm_private_dns_a_record.ingress[key].records) == "10.82.0.240"
+      ])
+    )
+    error_message = "Each hostname must resolve privately to Traefik without masking its parent domain."
+  }
+  assert {
+    condition = (
+      output.cloudflare_tls.items[0].kind == "Issuer" &&
+      output.cloudflare_tls.items[0].spec.acme.solvers[0].dns01.cloudflare.apiTokenSecretRef.name == "cloudflare-dns-token" &&
+      toset(output.cloudflare_tls.items[0].spec.acme.solvers[0].selector.dnsNames) == toset(values(var.ingress_hostnames)) &&
+      alltrue([for obj in output.cloudflare_tls.items : obj.metadata.namespace == "featbit"]) &&
+      { for obj in output.cloudflare_tls.items : obj.spec.secretName => one(obj.spec.dnsNames) if obj.kind == "Certificate" } == {
+        "featbit-ui-tls"  = output.marketplace.ui_host
+        "featbit-api-tls" = output.marketplace.api_host
+        "featbit-els-tls" = output.marketplace.eval_host
+      }
+    )
+    error_message = "The DNS solver and all three Kubernetes TLS Secrets must match the Marketplace installer."
+  }
+}
+
+run "reject_acme_for_test_domain" {
+  command = plan
+  variables { enable_cloudflare_tls = true }
+  expect_failures = [output.cloudflare_tls]
+}
+
+run "reject_duplicate_hosts" {
+  command = plan
+  variables {
+    ingress_hostnames = { ui = "ui.example.com", api = "ui.example.com", eval = "eval.example.com" }
+  }
+  expect_failures = [var.ingress_hostnames]
 }
 
 run "custom_sizes" {

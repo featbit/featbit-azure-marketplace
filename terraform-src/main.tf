@@ -7,11 +7,17 @@ locals {
   # Keep the high address in the AKS subnet free for the internal load balancer.
   aks_subnet = "10.82.0.0/24"
   ingress_ip = cidrhost(local.aks_subnet, 240)
+  ingress_hosts = var.ingress_hostnames == null ? {
+    ui   = "ui.featbit.test"
+    api  = "api.featbit.test"
+    eval = "eval.featbit.test"
+  } : var.ingress_hostnames
+
+  # With real domains, keep private answers scoped to the three names, leaving sibling records visible.
+  app_zones = var.ingress_hostnames == null ? tomap({ app = "featbit.test" }) : tomap(local.ingress_hosts)
   dns_zones = merge(
-    {
-      app = "featbit.test"
-      pg  = "private.postgres.database.azure.com"
-    },
+    local.app_zones,
+    { pg = "private.postgres.database.azure.com" },
     var.enable_redis ? { redis = "privatelink.redis.azure.net" } : {}
   )
 }
@@ -59,9 +65,9 @@ resource "azurerm_private_dns_zone_virtual_network_link" "link" {
 }
 
 resource "azurerm_private_dns_a_record" "ingress" {
-  for_each            = toset(["ui", "api", "eval"])
-  name                = each.key
-  zone_name           = azurerm_private_dns_zone.zone["app"].name
+  for_each            = local.ingress_hosts
+  name                = var.ingress_hostnames == null ? each.key : "@"
+  zone_name           = azurerm_private_dns_zone.zone[var.ingress_hostnames == null ? "app" : each.key].name
   resource_group_name = azurerm_resource_group.test.name
   ttl                 = 60
   records             = [local.ingress_ip]

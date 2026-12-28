@@ -6,6 +6,16 @@ resource_group_name = "rg-featbit-marketplace-test"
 location            = "westus3"
 enable_redis        = true
 
+# Optional private ingress names under a domain you control. Defaults to *.featbit.test.
+# ingress_hostnames = {
+#   ui   = "test-ui.example.com"
+#   api  = "test-api.example.com"
+#   eval = "test-els.example.com"
+# }
+
+# Optional for custom hostnames on Cloudflare. See the README for the manual cert-manager step.
+# enable_cloudflare_tls = true
+
 # Optional sizing. Uncomment only the settings you want to change.
 # aks_node_count      = 2
 # aks_vm_size         = "Standard_D4s_v5"
