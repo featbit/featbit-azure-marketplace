@@ -7,6 +7,7 @@
 crash*.log
 *.log
 .local/
+helm/*.local.yaml
 .env
 .env.*
 *.pem

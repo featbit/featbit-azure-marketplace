@@ -7,12 +7,14 @@ This pre-installation guide prepares Azure Kubernetes Service (AKS) for [FeatBit
 
 **Already have infrastructure?** Check the [requirements](#what-you-get) and the [Marketplace form](#4-install-from-marketplace). Use your own hostnames, ingress class and credentials. Confirm that PostgreSQL has the [matching schema](https://github.com/featbit/featbit/tree/6.1.5/infra/postgresql/docker-entrypoint-initdb.d) before you install.
 
-**Starting from scratch?** Clone this repository and follow steps 1–6 in PowerShell.
+**Starting from scratch?** Clone this repository and run steps 1–6 in PowerShell from [terraform-src/](terraform-src/).
 
 ```powershell
 git clone https://github.com/featbit/featbit-azure-marketplace.git
-Set-Location featbit-azure-marketplace
+Set-Location featbit-azure-marketplace/terraform-src
 ```
+
+**Existing checkout?** If you already provisioned resources from the repository root, keep using the same Terraform state and workspace. Back up your local state and move it, your private `terraform.tfvars` and any cluster credentials in `.local/` into `terraform-src/` before reinitializing. Stop if the plan unexpectedly proposes to recreate the environment.
 
 ## What you get
 
@@ -51,7 +53,7 @@ The group check should return `false`. Edit `terraform.tfvars` to match the veri
 
 ### Optional sizing
 
-Before provisioning, uncomment only the sizes you want to change in `terraform.tfvars`. The [example](terraform.tfvars.example) shows the defaults from [variables.tf](variables.tf). Use at least two [AKS system pool nodes](https://learn.microsoft.com/azure/aks/use-system-pools) with at least 4 vCPUs and 4 GiB RAM each. B-series VMs are unsupported. Allow enough spare capacity for FeatBit after system workloads. Leave `aks_os_disk_size_gb` unset for automatic sizing. PostgreSQL storage is in MiB, so use `65536` for 64 GiB. If you enable Redis, choose a SKU that supports [`NoCluster`](https://learn.microsoft.com/azure/redis/architecture) with high availability disabled. Review the plan carefully before resizing existing resources, as some changes require replacement.
+Before provisioning, uncomment only the sizes you want to change in `terraform.tfvars`. The [example](terraform-src/terraform.tfvars.example) shows the defaults from [variables.tf](terraform-src/variables.tf). Use at least two [AKS system pool nodes](https://learn.microsoft.com/azure/aks/use-system-pools) with at least 4 vCPUs and 4 GiB RAM each. B-series VMs are unsupported. Allow enough spare capacity for FeatBit after system workloads. Leave `aks_os_disk_size_gb` unset for automatic sizing. PostgreSQL storage is in MiB, so use `65536` for 64 GiB. If you enable Redis, choose a SKU that supports [`NoCluster`](https://learn.microsoft.com/azure/redis/architecture) with high availability disabled. Review the plan carefully before resizing existing resources, as some changes require replacement.
 
 ## 2. Review and provision
 
@@ -145,9 +147,15 @@ terraform plan -destroy '-out=cleanup.tfplan'
 
 Check every deletion, including the database and cache. After checking that only the disposable stack is targeted, run `terraform apply cleanup.tfplan`. Confirm the test and AKS node resource groups are gone. Securely dispose of the local state, backups, plans and credentials after verification. Never run a separate group-deletion script on this stack.
 
+## ACR images for direct Helm installs
+
+Skip this section for Marketplace installations. For an independent [FeatBit Helm release](https://github.com/featbit/featbit-charts), the [ACR example](helm/values-acr.example.yaml) overrides only the UI, API and Evaluation Server images. Other services and init containers keep their existing settings.
+
+From the repository root, copy the example to `helm/values-acr.local.yaml`. Set the login server and tag for a registry containing all three repositories. Check [AKS pull access](https://learn.microsoft.com/azure/aks/cluster-container-registry-integration) or supply an existing pull secret name. Pass `-f helm/values-acr.local.yaml` after your usual values files. A direct Helm install does not create a Marketplace extension.
+
 ## Validate changes without Azure
 
-`terraform init -backend=false`, `terraform fmt -check -recursive` and `terraform validate` check configuration. Run `terraform test` with Terraform 1.7+ for mock plans of both topologies and invalid inputs. These tests do not check actual regional quotas, private connectivity or Marketplace deployment.
+From `terraform-src/`, run `terraform init -backend=false`, `terraform fmt -check -recursive` and `terraform validate` to check configuration. Run `terraform test` with Terraform 1.7+ for mock plans of both topologies and invalid inputs. These tests do not check actual regional quotas, private connectivity or Marketplace deployment.
 
 ## License
 

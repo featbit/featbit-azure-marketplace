@@ -1,0 +1,19 @@
+# For direct Helm installs with FeatBit chart 0.10.8 (Linux amd64).
+# Set the ACR login server once, without https://. The aliases reuse it and the tag.
+# Use an authorized AKS kubelet identity or an existing pull secret in the release namespace.
+global:
+  # imagePullSecrets: [acr-pull]
+  azure:
+    images:
+      ui:
+        registry: &acr "<acr-login-server>"
+        image: featbit/featbit-ui
+        tag: &release "6.1.5-azure-marketplace.1"
+      api:
+        registry: *acr
+        image: featbit/featbit-api-server
+        tag: *release
+      els:
+        registry: *acr
+        image: featbit/featbit-evaluation-server
+        tag: *release
