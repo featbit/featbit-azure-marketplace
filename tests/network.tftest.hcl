@@ -13,6 +13,17 @@ run "standard" {
 
   assert {
     condition = (
+      azurerm_kubernetes_cluster.test.default_node_pool[0].node_count == 2 &&
+      azurerm_kubernetes_cluster.test.default_node_pool[0].vm_size == "Standard_D4s_v5" &&
+      azurerm_postgresql_flexible_server.test.sku_name == "B_Standard_B1ms" &&
+      azurerm_postgresql_flexible_server.test.storage_mb == 32768 &&
+      azurerm_managed_redis.test[0].sku_name == "Balanced_B0"
+    )
+    error_message = "Omitting sizing overrides must preserve the test environment defaults."
+  }
+
+  assert {
+    condition = (
       azurerm_resource_group.test.name == "rg-featbit-marketplace-test" &&
       one(azurerm_kubernetes_cluster.test.api_server_access_profile[0].authorized_ip_ranges) == "192.0.2.14/32" &&
       !azurerm_postgresql_flexible_server.test.public_network_access_enabled &&
@@ -48,6 +59,30 @@ run "standard" {
   }
 }
 
+run "custom_sizes" {
+  command = plan
+  variables {
+    aks_node_count      = 3
+    aks_vm_size         = "Standard_D8s_v5"
+    aks_os_disk_size_gb = 256
+    postgres_sku_name   = "B_Standard_B2s"
+    postgres_storage_mb = 65536
+    redis_sku_name      = "Balanced_B1"
+  }
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster.test.default_node_pool[0].node_count == 3 &&
+      azurerm_kubernetes_cluster.test.default_node_pool[0].vm_size == "Standard_D8s_v5" &&
+      azurerm_kubernetes_cluster.test.default_node_pool[0].os_disk_size_gb == 256 &&
+      azurerm_postgresql_flexible_server.test.sku_name == "B_Standard_B2s" &&
+      azurerm_postgresql_flexible_server.test.storage_mb == 65536 &&
+      azurerm_managed_redis.test[0].sku_name == "Balanced_B1"
+    )
+    error_message = "Sizing overrides must reach the AKS pool, PostgreSQL and Redis."
+  }
+}
+
 run "standalone" {
   command = plan
   variables { enable_redis = false }
@@ -69,6 +104,7 @@ run "reject_unsafe_inputs" {
   variables {
     resource_group_name = "production"
     operator_ipv4       = "0.0.0.0/0"
+    aks_node_count      = 0
   }
-  expect_failures = [var.resource_group_name, var.operator_ipv4]
+  expect_failures = [var.resource_group_name, var.operator_ipv4, var.aks_node_count]
 }

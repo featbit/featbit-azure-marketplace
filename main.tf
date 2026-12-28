@@ -100,11 +100,12 @@ resource "azurerm_kubernetes_cluster" "test" {
   }
 
   default_node_pool {
-    name           = "system"
-    node_count     = 2
-    vm_size        = "Standard_D4s_v5"
-    os_sku         = "Ubuntu"
-    vnet_subnet_id = azurerm_subnet.aks.id
+    name            = "system"
+    node_count      = var.aks_node_count
+    vm_size         = var.aks_vm_size
+    os_disk_size_gb = var.aks_os_disk_size_gb
+    os_sku          = "Ubuntu"
+    vnet_subnet_id  = azurerm_subnet.aks.id
   }
 
   network_profile {

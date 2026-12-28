@@ -18,7 +18,7 @@ Set-Location featbit-azure-marketplace
 
 | Component | Test settings |
 | --- | --- |
-| Resource group | `rg-featbit-marketplace-test` in West US 3 by default. AKS manages a separate resource group for nodes. |
+| Resource groups | Terraform creates `rg-featbit-marketplace-test` in West US 3 by default. AKS creates and manages `<resource_group_name>-nodes-<random suffix>` for nodes, disks and load balancers. Leave both groups for the deployment to create. |
 | Network | Isolated VNet `10.82.0.0/16`, no peering. Dedicated AKS and PostgreSQL subnets, plus a private endpoint subnet when Redis is enabled. Pod and service ranges are `10.83.0.0/16` and `10.84.0.0/16`. |
 | AKS | Two Linux amd64 `Standard_D4s_v5` nodes with Azure CNI Overlay. Allow about 3.5 free vCPU and 6.5 GiB RAM for FeatBit. The public Kubernetes API is restricted to the operator's IPv4 /32 and AKS-managed addresses. Nodes have outbound access for images and extensions. |
 | Ingress | [Internal load balancer](https://learn.microsoft.com/azure/aks/internal-lb) at `10.82.0.240`, Traefik's ingress-nginx provider, class `nginx`. Private DNS records for UI, API and Evaluation Server. |
@@ -48,6 +48,10 @@ if (!(Test-Path -LiteralPath terraform.tfvars)) { Copy-Item -LiteralPath terrafo
 ```
 
 The group check should return `false`. Edit `terraform.tfvars` to match the verified IDs, unused group name and your public egress IPv4 address. Leave `enable_redis = true` to exercise Standard or choose `false` for Standalone. Changing it to false after provisioning removes the cache and its data.
+
+### Optional sizing
+
+Before provisioning, uncomment only the sizes you want to change in `terraform.tfvars`. The [example](terraform.tfvars.example) shows the defaults from [variables.tf](variables.tf). Use at least two [AKS system pool nodes](https://learn.microsoft.com/azure/aks/use-system-pools) with at least 4 vCPUs and 4 GiB RAM each. B-series VMs are unsupported. Allow enough spare capacity for FeatBit after system workloads. Leave `aks_os_disk_size_gb` unset for automatic sizing. PostgreSQL storage is in MiB, so use `65536` for 64 GiB. If you enable Redis, choose a SKU that supports [`NoCluster`](https://learn.microsoft.com/azure/redis/architecture) with high availability disabled. Review the plan carefully before resizing existing resources, as some changes require replacement.
 
 ## 2. Review and provision
 

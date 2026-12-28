@@ -41,8 +41,53 @@ variable "resource_group_name" {
   }
 }
 
+variable "aks_node_count" {
+  type        = number
+  description = "Number of Linux nodes in the AKS system pool."
+  default     = 2
+  nullable    = false
+  validation {
+    condition     = var.aks_node_count >= 2 && floor(var.aks_node_count) == var.aks_node_count
+    error_message = "Use a whole number of at least two nodes for the AKS system pool."
+  }
+}
+
+variable "aks_vm_size" {
+  type        = string
+  description = "Linux amd64 VM size supported by AKS system pools in the selected region."
+  default     = "Standard_D4s_v5"
+  nullable    = false
+}
+
+variable "aks_os_disk_size_gb" {
+  type        = number
+  description = "OS disk size per node in GiB. Leave null for the AKS default for the VM size."
+  default     = null
+}
+
+variable "postgres_sku_name" {
+  type        = string
+  description = "Azure Database for PostgreSQL Flexible Server compute SKU."
+  default     = "B_Standard_B1ms"
+  nullable    = false
+}
+
+variable "postgres_storage_mb" {
+  type        = number
+  description = "PostgreSQL Flexible Server storage in MiB (32768 is 32 GiB)."
+  default     = 32768
+  nullable    = false
+}
+
 variable "enable_redis" {
   type        = bool
   description = "Standard topology with Managed Redis. Set false for PostgreSQL-only Standalone."
   default     = true
+}
+
+variable "redis_sku_name" {
+  type        = string
+  description = "Managed Redis SKU supporting NoCluster without high availability. Ignored when Redis is disabled."
+  default     = "Balanced_B0"
+  nullable    = false
 }

@@ -5,3 +5,11 @@ operator_ipv4       = "<your public IPv4 address>"
 resource_group_name = "rg-featbit-marketplace-test"
 location            = "westus3"
 enable_redis        = true
+
+# Optional sizing. Uncomment only the settings you want to change.
+# aks_node_count      = 2
+# aks_vm_size         = "Standard_D4s_v5"
+# aks_os_disk_size_gb = null  # AKS selects the size for this VM.
+# postgres_sku_name   = "B_Standard_B1ms"
+# postgres_storage_mb = 32768 # 32 GiB
+# redis_sku_name      = "Balanced_B0" # Used only when enable_redis is true.

@@ -27,8 +27,8 @@ resource "azurerm_postgresql_flexible_server" "test" {
   resource_group_name           = azurerm_resource_group.test.name
   location                      = azurerm_resource_group.test.location
   version                       = "17"
-  sku_name                      = "B_Standard_B1ms"
-  storage_mb                    = 32768
+  sku_name                      = var.postgres_sku_name
+  storage_mb                    = var.postgres_storage_mb
   administrator_login           = "featbitadmin"
   administrator_password        = random_password.admin.result
   public_network_access_enabled = false
@@ -58,7 +58,7 @@ resource "azurerm_managed_redis" "test" {
   name                      = "redis-${local.name}"
   resource_group_name       = azurerm_resource_group.test.name
   location                  = azurerm_resource_group.test.location
-  sku_name                  = "Balanced_B0"
+  sku_name                  = var.redis_sku_name
   high_availability_enabled = false
   public_network_access     = "Disabled"
   tags                      = local.tags
