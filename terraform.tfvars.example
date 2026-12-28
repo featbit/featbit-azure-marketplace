@@ -1,0 +1,7 @@
+# Replace the placeholders. Do not commit the resulting terraform.tfvars.
+tenant_id           = "<tenant GUID>"
+subscription_id     = "<test subscription GUID>"
+operator_ipv4       = "<your public IPv4 address>"
+resource_group_name = "rg-featbit-marketplace-test"
+location            = "westus3"
+enable_redis        = true

@@ -1,0 +1,15 @@
+# Traefik handles FeatBit's nginx.ingress.kubernetes.io annotations.
+providers:
+  kubernetesIngress:
+    enabled: false
+  kubernetesIngressNGINX:
+    enabled: true
+ingressClass:
+  enabled: false
+service:
+  spec:
+    type: LoadBalancer
+  annotations:
+    service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+    # Publish the address only inside the VNet. See local.ingress_ip in main.tf.
+    service.beta.kubernetes.io/azure-load-balancer-ipv4: "10.82.0.240"

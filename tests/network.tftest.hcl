@@ -1,0 +1,74 @@
+# Terraform >= 1.7. Neither provider contacts a real account.
+mock_provider "azurerm" {}
+mock_provider "random" {}
+
+variables {
+  tenant_id       = "11111111-2222-3333-4444-555555555555"
+  subscription_id = "66666666-7777-8888-9999-000000000000"
+  operator_ipv4   = "192.0.2.14"
+}
+
+run "standard" {
+  command = plan
+
+  assert {
+    condition = (
+      azurerm_resource_group.test.name == "rg-featbit-marketplace-test" &&
+      one(azurerm_kubernetes_cluster.test.api_server_access_profile[0].authorized_ip_ranges) == "192.0.2.14/32" &&
+      !azurerm_postgresql_flexible_server.test.public_network_access_enabled &&
+      azurerm_postgresql_flexible_server_configuration.extensions.value == "PG_TRGM" &&
+      azurerm_private_dns_zone.zone["pg"].name == "private.postgres.database.azure.com" &&
+      length(azurerm_private_dns_zone_virtual_network_link.link) == 3
+    )
+    error_message = "The cluster, PostgreSQL and DNS must stay isolated."
+  }
+
+  assert {
+    condition = (
+      length(azurerm_private_endpoint.redis) == 1 &&
+      azurerm_private_dns_zone.zone["redis"].name == "privatelink.redis.azure.net" &&
+      azurerm_managed_redis.test[0].public_network_access == "Disabled" &&
+      azurerm_managed_redis.test[0].default_database[0].client_protocol == "Encrypted" &&
+      azurerm_managed_redis.test[0].default_database[0].access_keys_authentication_enabled &&
+      azurerm_managed_redis.test[0].default_database[0].clustering_policy == "NoCluster" &&
+      output.marketplace.tier == "Standard"
+    )
+    error_message = "Standard needs private, TLS, single-endpoint Redis with key authentication."
+  }
+
+  assert {
+    condition = (
+      length(azurerm_private_dns_a_record.ingress) == 3 &&
+      alltrue([for r in azurerm_private_dns_a_record.ingress : one(r.records) == local.ingress_ip]) &&
+      yamldecode(file("traefik.yaml")).service.annotations["service.beta.kubernetes.io/azure-load-balancer-internal"] == "true" &&
+      yamldecode(file("traefik.yaml")).service.annotations["service.beta.kubernetes.io/azure-load-balancer-ipv4"] == local.ingress_ip &&
+      yamldecode(file("ingress-class.yaml")).metadata.name == output.marketplace.ingress_class
+    )
+    error_message = "Private ingress, DNS, and the installer must agree."
+  }
+}
+
+run "standalone" {
+  command = plan
+  variables { enable_redis = false }
+  assert {
+    condition = (
+      length(azurerm_managed_redis.test) == 0 &&
+      length(azurerm_private_endpoint.redis) == 0 &&
+      length(azurerm_subnet.endpoints) == 0 &&
+      !contains(keys(azurerm_private_dns_zone.zone), "redis") &&
+      length(azurerm_private_dns_zone_virtual_network_link.link) == 2 &&
+      output.marketplace.tier == "Standalone" && output.marketplace.redis == null
+    )
+    error_message = "Standalone must omit Redis and its network resources."
+  }
+}
+
+run "reject_unsafe_inputs" {
+  command = plan
+  variables {
+    resource_group_name = "production"
+    operator_ipv4       = "0.0.0.0/0"
+  }
+  expect_failures = [var.resource_group_name, var.operator_ipv4]
+}

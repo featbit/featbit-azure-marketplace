@@ -1,0 +1,121 @@
+locals {
+  name = "fbmp-${random_id.suffix.hex}"
+  tags = {
+    purpose    = "featbit-marketplace-test"
+    managed_by = "terraform"
+  }
+  # Keep the high address in the AKS subnet free for the internal load balancer.
+  aks_subnet = "10.82.0.0/24"
+  ingress_ip = cidrhost(local.aks_subnet, 240)
+  dns_zones = merge(
+    {
+      app = "featbit.test"
+      pg  = "private.postgres.database.azure.com"
+    },
+    var.enable_redis ? { redis = "privatelink.redis.azure.net" } : {}
+  )
+}
+
+resource "random_id" "suffix" {
+  byte_length = 5
+}
+
+resource "azurerm_resource_group" "test" {
+  name     = var.resource_group_name
+  location = var.location
+  tags     = local.tags
+}
+
+resource "azurerm_virtual_network" "test" {
+  name                = "vnet-${local.name}"
+  address_space       = ["10.82.0.0/16"]
+  location            = azurerm_resource_group.test.location
+  resource_group_name = azurerm_resource_group.test.name
+  tags                = local.tags
+}
+
+resource "azurerm_subnet" "aks" {
+  name                 = "aks"
+  resource_group_name  = azurerm_resource_group.test.name
+  virtual_network_name = azurerm_virtual_network.test.name
+  address_prefixes     = [local.aks_subnet]
+}
+
+resource "azurerm_private_dns_zone" "zone" {
+  for_each            = local.dns_zones
+  name                = each.value
+  resource_group_name = azurerm_resource_group.test.name
+  tags                = local.tags
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "link" {
+  for_each              = azurerm_private_dns_zone.zone
+  name                  = "link-${local.name}"
+  private_dns_zone_name = each.value.name
+  resource_group_name   = azurerm_resource_group.test.name
+  virtual_network_id    = azurerm_virtual_network.test.id
+  registration_enabled  = false
+  tags                  = local.tags
+}
+
+resource "azurerm_private_dns_a_record" "ingress" {
+  for_each            = toset(["ui", "api", "eval"])
+  name                = each.key
+  zone_name           = azurerm_private_dns_zone.zone["app"].name
+  resource_group_name = azurerm_resource_group.test.name
+  ttl                 = 60
+  records             = [local.ingress_ip]
+}
+
+resource "azurerm_user_assigned_identity" "aks" {
+  name                = "id-aks-${local.name}"
+  location            = azurerm_resource_group.test.location
+  resource_group_name = azurerm_resource_group.test.name
+  tags                = local.tags
+}
+
+resource "azurerm_role_assignment" "aks_network" {
+  scope                            = azurerm_subnet.aks.id
+  role_definition_name             = "Network Contributor"
+  principal_id                     = azurerm_user_assigned_identity.aks.principal_id
+  skip_service_principal_aad_check = true
+}
+
+resource "azurerm_kubernetes_cluster" "test" {
+  name                = "aks-${local.name}"
+  location            = azurerm_resource_group.test.location
+  resource_group_name = azurerm_resource_group.test.name
+  node_resource_group = "${var.resource_group_name}-nodes-${random_id.suffix.hex}"
+  dns_prefix          = local.name
+  sku_tier            = "Free"
+  tags                = local.tags
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.aks.id]
+  }
+
+  api_server_access_profile {
+    authorized_ip_ranges = ["${var.operator_ipv4}/32"]
+  }
+
+  default_node_pool {
+    name           = "system"
+    node_count     = 2
+    vm_size        = "Standard_D4s_v5"
+    os_sku         = "Ubuntu"
+    vnet_subnet_id = azurerm_subnet.aks.id
+  }
+
+  network_profile {
+    network_plugin      = "azure"
+    network_plugin_mode = "overlay"
+    pod_cidr            = "10.83.0.0/16"
+    service_cidr        = "10.84.0.0/16"
+    dns_service_ip      = "10.84.0.10"
+    outbound_type       = "loadBalancer"
+    load_balancer_sku   = "standard"
+  }
+
+  depends_on = [azurerm_role_assignment.aks_network]
+}
