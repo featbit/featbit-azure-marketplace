@@ -101,8 +101,19 @@ resource "azurerm_kubernetes_cluster" "test" {
     identity_ids = [azurerm_user_assigned_identity.aks.id]
   }
 
-  api_server_access_profile {
-    authorized_ip_ranges = ["${var.operator_ipv4}/32"]
+  lifecycle {
+    precondition {
+      condition     = !var.restrict_aks_api_access || var.operator_ipv4 != null
+      error_message = "Set operator_ipv4 to your public IPv4 address when restrict_aks_api_access is true."
+    }
+  }
+
+  dynamic "api_server_access_profile" {
+    for_each = var.restrict_aks_api_access ? var.operator_ipv4[*] : []
+    iterator = ip
+    content {
+      authorized_ip_ranges = ["${ip.value}/32"]
+    }
   }
 
   default_node_pool {
@@ -112,6 +123,10 @@ resource "azurerm_kubernetes_cluster" "test" {
     os_disk_size_gb = var.aks_os_disk_size_gb
     os_sku          = "Ubuntu"
     vnet_subnet_id  = azurerm_subnet.aks.id
+
+    upgrade_settings {
+      max_surge = "10%"
+    }
   }
 
   network_profile {

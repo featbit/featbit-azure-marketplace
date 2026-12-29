@@ -16,11 +16,19 @@ variable "tenant_id" {
   }
 }
 
+variable "restrict_aks_api_access" {
+  type        = bool
+  description = "Restrict the public AKS API to the operator's IPv4 address. Setting false allows connections from any IP."
+  default     = true
+  nullable    = false
+}
+
 variable "operator_ipv4" {
   type        = string
-  description = "Public IPv4 address of the operator's egress. AKS authorizes this single address."
+  description = "Public egress IPv4 address without a subnet mask. Required when restrict_aks_api_access is true."
+  default     = null
   validation {
-    condition     = can(cidrnetmask("${var.operator_ipv4}/32")) && var.operator_ipv4 != "0.0.0.0"
+    condition     = var.operator_ipv4 == null || (can(cidrnetmask("${var.operator_ipv4}/32")) && var.operator_ipv4 != "0.0.0.0")
     error_message = "Enter one IPv4 address without a subnet mask."
   }
 }

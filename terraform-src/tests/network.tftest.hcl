@@ -3,11 +3,12 @@ mock_provider "azurerm" {}
 mock_provider "random" {}
 
 variables {
-  tenant_id             = "11111111-2222-3333-4444-555555555555"
-  subscription_id       = "66666666-7777-8888-9999-000000000000"
-  operator_ipv4         = "192.0.2.14"
-  ingress_hostnames     = null
-  enable_cloudflare_tls = false
+  tenant_id               = "11111111-2222-3333-4444-555555555555"
+  subscription_id         = "66666666-7777-8888-9999-000000000000"
+  restrict_aks_api_access = null # Exercise the secure default even with a local opt-out.
+  operator_ipv4           = "192.0.2.14"
+  ingress_hostnames       = null
+  enable_cloudflare_tls   = false
 }
 
 run "standard" {
@@ -63,6 +64,29 @@ run "standard" {
       yamldecode(file("ingress-class.yaml")).metadata.name == output.marketplace.ingress_class
     )
     error_message = "Private ingress, DNS, and the installer must agree."
+  }
+}
+
+run "reject_missing_operator_ip" {
+  command = plan
+  variables { operator_ipv4 = null }
+  expect_failures = [azurerm_kubernetes_cluster.test]
+}
+
+run "unrestricted_aks_api" {
+  command = plan
+  variables {
+    restrict_aks_api_access = false
+    operator_ipv4           = null
+  }
+  assert {
+    condition = (
+      length(azurerm_kubernetes_cluster.test.api_server_access_profile) == 0 &&
+      !azurerm_postgresql_flexible_server.test.public_network_access_enabled &&
+      azurerm_managed_redis.test[0].public_network_access == "Disabled" &&
+      yamldecode(file("traefik.yaml")).service.annotations["service.beta.kubernetes.io/azure-load-balancer-internal"] == "true"
+    )
+    error_message = "Disabling the AKS API IP restriction must keep ingress, PostgreSQL and Redis private."
   }
 }
 

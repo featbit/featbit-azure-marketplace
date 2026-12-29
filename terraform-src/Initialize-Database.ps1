@@ -4,13 +4,15 @@
 Initializes a new, empty preview server through a temporary PostgreSQL client on the test AKS cluster.
 .DESCRIPTION
 Use a dedicated kubeconfig and pass both passwords as SecureStrings from Read-Host -AsSecureString.
-This is a one-time bootstrap, not a migration. A partial failure requires manual inspection before retrying.
+Run once on an empty server. Inspect any partial failure before retrying.
+.PARAMETER FeatBitRepo
+Optional local source for the pinned SQL scripts. By default they are downloaded from GitHub.
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)] [ValidateScript({ Test-Path -LiteralPath $_ -PathType Leaf })] [string] $Kubeconfig,
     [Parameter(Mandatory)] [ValidatePattern('^[a-z0-9][a-z0-9-]*\.postgres\.database\.azure\.com$')] [string] $PostgresHost,
-    [Parameter(Mandatory)] [string] $FeatBitRepo,
+    [string] $FeatBitRepo,
     [Parameter(Mandatory)] [securestring] $AdminPassword,
     [Parameter(Mandatory)] [securestring] $AppPassword
 )
@@ -19,24 +21,12 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandArgumentPassing = 'Standard'
 $PSNativeCommandUseErrorActionPreference = $false
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
-$commit = 'd2c8fc559268122c71611137a357f3465beac548'
-$tag = git --no-replace-objects -C $FeatBitRepo rev-parse --verify 'refs/tags/6.1.5^{commit}'
-if ($LASTEXITCODE -ne 0 -or $tag -cne $commit) { throw 'Expected the original FeatBit 6.1.5 tag in -FeatBitRepo.' }
-$paths = git --no-replace-objects -C $FeatBitRepo ls-tree --name-only $commit infra/postgresql/docker-entrypoint-initdb.d/
-if ($LASTEXITCODE -ne 0) { throw 'Cannot list the FeatBit SQL scripts.' }
-$paths = @($paths | Where-Object { $_ -like '*.sql' } |
-    Sort-Object { [version]([IO.Path]::GetFileNameWithoutExtension($_).TrimStart('v')) })
-if ($paths.Count -ne 12) { throw 'Expected exactly 12 SQL scripts in FeatBit 6.1.5.' }
-$schema = foreach ($path in $paths) {
-    $sql = git --no-replace-objects -C $FeatBitRepo cat-file blob "${commit}:$path"
-    if ($LASTEXITCODE -ne 0) { throw "Cannot read $path." }
-    $sql -join "`n"
-}
 
+if (!$PSCmdlet.ShouldProcess($PostgresHost, 'Verify FeatBit 6.1.5 SQL and create the database, demo data and featbitapp login')) { return }
 $k = @('--kubeconfig', (Resolve-Path -LiteralPath $Kubeconfig).ProviderPath)
 $context = kubectl @k config current-context
 if ($LASTEXITCODE -ne 0 -or !$context) { throw 'The test kubeconfig needs a current context.' }
-if (!$PSCmdlet.ShouldProcess("$PostgresHost via $context", 'Create the featbit database, demo data and featbitapp login')) { return }
+$schema = & (Join-Path $PSScriptRoot 'Get-FeatBitSchema.ps1') -FeatBitRepo $FeatBitRepo
 
 $namespace = 'featbit-init-' + [guid]::NewGuid().ToString('N')
 $k += @('--context', $context, '--namespace', $namespace)
@@ -105,7 +95,7 @@ try {
 
     # Feed the client two password lines, then the pinned SQL. Do not log raw output.
     $client = $client.Replace("`r`n", "`n")
-    $result = "$admin`n$app`n$($schema -join "`n")`n" |
+    $result = "$admin`n$app`n$schema`n" |
         kubectl @k --request-timeout=600s exec -i pod/psql -- sh -ec $client init $PostgresHost 2>&1
     if ($result -contains 'already-exists') { throw 'Refusing to overwrite an existing featbit database or featbitapp role.' }
     if ($LASTEXITCODE -ne 0 -or $result -notcontains 'ready') {

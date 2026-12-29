@@ -2,10 +2,17 @@
 <#
 .SYNOPSIS
 Configures internal ingress on the test AKS cluster from this Terraform state.
-Pass -FeatBitRepo only for first-time PostgreSQL setup. Never installs FeatBit.
+Initializes a fresh PostgreSQL server by default. Never installs FeatBit.
+.PARAMETER SkipDatabase
+Refresh only the cluster credentials and ingress. Use this on an already initialized server.
+.PARAMETER FeatBitRepo
+Optional path to a local Git repository with the original 6.1.5 tag for offline SQL loading.
 #>
-[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
-param([string] $FeatBitRepo)
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High', DefaultParameterSetName = 'Initialize')]
+param(
+    [Parameter(ParameterSetName = 'Initialize')] [ValidateNotNullOrEmpty()] [string] $FeatBitRepo,
+    [Parameter(ParameterSetName = 'IngressOnly')] [switch] $SkipDatabase
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -19,11 +26,11 @@ if ($e.resource_group -notmatch '^rg-featbit-marketplace-test(-[a-z0-9]{1,12})?$
 $localDir = Join-Path $PSScriptRoot '.local'
 $kubeconfig = Join-Path $localDir "$($e.cluster_name).yaml"
 $action = 'Get isolated credentials and install the internal Traefik ingress controller'
-if ($FeatBitRepo) {
-    $FeatBitRepo = (Resolve-Path -LiteralPath $FeatBitRepo).ProviderPath
-    $action += " and initialize $($e.postgres_host)"
+if (!$SkipDatabase) {
+    $action += " and verify the FeatBit 6.1.5 scripts and initialize $($e.postgres_host)"
 }
 if (!$PSCmdlet.ShouldProcess($e.cluster_id, $action)) { return }
+if ($FeatBitRepo) { $FeatBitRepo = (Resolve-Path -LiteralPath $FeatBitRepo).ProviderPath }
 
 $account = az account show --subscription $e.subscription_id -o json | ConvertFrom-Json
 if ($account.id -ne $e.subscription_id -or $account.tenantId -ne $e.tenant_id) {
@@ -48,14 +55,15 @@ helm upgrade --install traefik traefik --repo https://traefik.github.io/charts -
 $ips = kubectl @k -n traefik get service traefik -o 'jsonpath={.status.loadBalancer.ingress[*].ip}'
 if ($ips -ne $e.ingress_ip) { throw "Expected an internal load balancer at $($e.ingress_ip). Check the Service and Azure permissions." }
 
-if ($FeatBitRepo) {
-    $admin = terraform $tf output -raw bootstrap_password | ConvertTo-SecureString -AsPlainText -Force
-    $app = Read-Host 'New featbitapp password from your password manager (keep it for Marketplace)' -AsSecureString
+if (!$SkipDatabase) {
+    $admin = $app = $null
     try {
+        $admin = terraform $tf output -raw bootstrap_password | ConvertTo-SecureString -AsPlainText -Force
+        $app = Read-Host 'New featbitapp password from your password manager (keep it for Marketplace)' -AsSecureString
         & (Join-Path $PSScriptRoot 'Initialize-Database.ps1') -Kubeconfig $kubeconfig -PostgresHost $e.postgres_host -FeatBitRepo $FeatBitRepo -AdminPassword $admin -AppPassword $app -Confirm:$false
     } finally {
-        $admin.Dispose()
-        $app.Dispose()
+        ${admin}?.Dispose()
+        ${app}?.Dispose()
     }
 }
 Write-Host "Isolated kubeconfig: $kubeconfig"

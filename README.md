@@ -22,7 +22,7 @@ Set-Location featbit-azure-marketplace/terraform-src
 | --- | --- |
 | Resource groups | Terraform creates `rg-featbit-marketplace-test` in West US 3 by default. AKS creates and manages `<resource_group_name>-nodes-<random suffix>` for nodes, disks and load balancers. Leave both groups for the deployment to create. |
 | Network | Isolated VNet `10.82.0.0/16`, no peering. Dedicated AKS and PostgreSQL subnets, plus a private endpoint subnet when Redis is enabled. Pod and service ranges are `10.83.0.0/16` and `10.84.0.0/16`. |
-| AKS | Two Linux amd64 `Standard_D4s_v5` nodes with Azure CNI Overlay. Allow about 3.5 free vCPU and 6.5 GiB RAM for FeatBit. The public Kubernetes API is restricted to the operator's IPv4 /32 and AKS-managed addresses. Nodes have outbound access for images and extensions. |
+| AKS | Two Linux amd64 `Standard_D4s_v5` nodes with Azure CNI Overlay. Allow about 3.5 free vCPU and 6.5 GiB RAM for FeatBit. By default, the public Kubernetes API is restricted to the operator's IPv4 /32 and AKS-managed addresses. Nodes have outbound access for images and extensions. |
 | Ingress | [Internal load balancer](https://learn.microsoft.com/azure/aks/internal-lb) at `10.82.0.240`, Traefik's ingress-nginx provider, class `nginx`. Private DNS records for UI, API and Evaluation Server. |
 | PostgreSQL | [Flexible Server with VNet integration](https://learn.microsoft.com/azure/postgresql/network/concepts-networking-private), version 17, B1ms, 32 GiB. Public access disabled, private DNS, TLS and `PG_TRGM` allowed. |
 | Optional cache | [Azure Managed Redis with Private Link](https://learn.microsoft.com/azure/redis/private-link), Balanced B0, TLS, access keys, NoCluster, public access disabled, no high availability. |
@@ -31,7 +31,7 @@ Set-Location featbit-azure-marketplace/terraform-src
 
 ## 1. Check the target
 
-Use PowerShell 7.3+, Git, Terraform 1.5+, Azure CLI, kubectl and Helm 3. Use a fresh copy of this folder and a working directory on protected storage. Local Terraform state contains PostgreSQL credentials, cluster credentials and Redis keys. Keep state, plans, `.local/`, kubeconfigs and private values out of source control, support tickets and shared artifacts.
+Use PowerShell 7.3+, Terraform 1.5+, Azure CLI, kubectl and Helm 3. Git is only needed to clone this repository or use a local FeatBit checkout. Use a fresh copy of this folder and a working directory on protected storage. Local Terraform state contains PostgreSQL credentials, cluster credentials and Redis keys. Keep state, plans, `.local/`, kubeconfigs and private values out of source control, support tickets and shared artifacts.
 
 * Select an active subscription where you can create resource groups, networks, managed identities, AKS and the data services. For Preview, use a subscription on the publisher's preview list. Verify quota for the selected node size and regional availability of the services.
 * The applying identity needs permission to assign Network Contributor on the **new AKS subnet** to the cluster identity. The setup operator needs AKS credentials and permission to install cluster-wide ingress resources and create temporary pods and namespaces. The Marketplace installer needs permission to acquire the offer and create a cluster extension.
@@ -49,7 +49,13 @@ az group exists --subscription $subscription --name rg-featbit-marketplace-test
 if (!(Test-Path -LiteralPath terraform.tfvars)) { Copy-Item -LiteralPath terraform.tfvars.example -Destination terraform.tfvars }
 ```
 
-The group check should return `false`. Edit `terraform.tfvars` to match the verified IDs, unused group name and your public egress IPv4 address. Leave `enable_redis = true` to exercise Standard or choose `false` for Standalone. Changing it to false after provisioning removes the cache and its data.
+The group check should return `false`. Edit `terraform.tfvars` to match the verified IDs and unused group name. Leave `enable_redis = true` to exercise Standard or choose `false` for Standalone. Changing it to false after provisioning removes the cache and its data.
+
+### AKS API access
+
+By default, `restrict_aks_api_access = true`. Set `operator_ipv4` to the public IPv4 address used by your workstation, without `/32`. Terraform stops the plan if the address is missing.
+
+For a temporary test on a mobile connection with a changing IP, set `restrict_aks_api_access = false` and remove the `operator_ipv4` line from `terraform.tfvars`. This disables [AKS API IP filtering](https://learn.microsoft.com/azure/aks/api-server-authorized-ip-ranges). **Any internet address can then reach the Kubernetes API.** Administrative access still requires credentials. FeatBit ingress, PostgreSQL and Redis stay private.
 
 ### Optional sizing
 
@@ -89,15 +95,27 @@ terraform output environment
 
 ## 3. Prepare ingress and the database
 
-Clone only the matching release, or supply an existing FeatBit checkout containing that tag. Save a strong random password for the `featbitapp` application login in a password manager. Use at least 24 alphanumeric characters to avoid connection-string and shell delimiters.
+> [!IMPORTANT]
+> `Prepare-Cluster.ps1` now initializes PostgreSQL by default. For an existing database or an ingress refresh, use `.\Prepare-Cluster.ps1 -SkipDatabase`. This skips SQL downloads, password prompts and database access.
+
+On a **fresh** server, run these commands from `terraform-src/`. Save a random password of at least 24 alphanumeric characters for `featbitapp` in a password manager. You will need it during Marketplace installation.
 
 ```powershell
-git clone --branch 6.1.5 --depth 1 https://github.com/featbit/featbit.git .local/featbit
-./Prepare-Cluster.ps1 -FeatBitRepo .local/featbit -WhatIf
-./Prepare-Cluster.ps1 -FeatBitRepo .local/featbit
+.\Prepare-Cluster.ps1 -WhatIf
+.\Prepare-Cluster.ps1
 ```
 
-Confirm the displayed cluster ID. The helper uses a dedicated kubeconfig, installs Traefik 43.0.0, verifies its private IP and prompts for the new app password. A temporary client pod connects to PostgreSQL over verified TLS. It runs the [12 pinned schema scripts](https://github.com/featbit/featbit/tree/6.1.5/infra/postgresql/docker-entrypoint-initdb.d) in version order, creates the application role and tests its login. The first script creates the database. **Do not create it first.** The helper refuses an existing database or application role, and requests deletion of its temporary namespace on exit. Investigate partial setup before retrying. Run `./Prepare-Cluster.ps1` without `-FeatBitRepo` to refresh credentials and ingress only.
+Check the cluster ID and PostgreSQL host before confirming. `-WhatIf` reads the Terraform target and shows the intended action. It skips downloads, password prompts and cluster changes.
+
+The script installs Traefik 43.0.0 using a dedicated kubeconfig, verifies the private ingress IP and prompts for the new application password. It downloads the [12 SQL scripts for FeatBit 6.1.5](https://github.com/featbit/featbit/tree/d2c8fc559268122c71611137a357f3465beac548/infra/postgresql/docker-entrypoint-initdb.d) from `raw.githubusercontent.com` on your workstation. It checks every file against the [pinned SHA-256 digests](terraform-src/Get-FeatBitSchema.ps1) before running any SQL. The scripts stay in memory, so a failed run leaves no downloaded SQL files.
+
+A temporary client pod connects over verified TLS. It checks for an existing `featbit` database or `featbitapp` role and refuses to overwrite either. It runs the scripts in version order, creates the application role and tests its login. **Let the first script create the database.** The helper requests deletion of the temporary namespace on exit. Inspect any partial setup before retrying.
+
+**Optional local SQL source**
+
+If your workstation cannot reach GitHub, run `.\Prepare-Cluster.ps1 -FeatBitRepo C:\path\to\featbit` with a Git checkout containing the original FeatBit 6.1.5 tag. The same integrity checks apply.
+
+### Verify ingress and Redis
 
 ```powershell
 $e = terraform output -json environment | ConvertFrom-Json
@@ -235,6 +253,8 @@ From the repository root, copy the example to `helm/values-acr.local.yaml`. Set 
 ## Validate changes without Azure
 
 From `terraform-src/`, run `terraform init -backend=false`, `terraform fmt -check -recursive` and `terraform validate` to check configuration. Run `terraform test` with Terraform 1.7+ for mock plans of both topologies and invalid inputs. These tests do not check actual regional quotas, private connectivity or Marketplace deployment.
+
+Run `.\tests\Test-ClusterBootstrap.ps1` to check the setup scripts with simulated infrastructure and download failures. Add `-Online` to verify the real SQL downloads, execution order, rejection of a modified final script and cleanup on failure. Both modes stub the Azure, Terraform, Kubernetes and Helm commands and never execute SQL.
 
 ## License
 
