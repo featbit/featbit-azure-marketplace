@@ -2,7 +2,11 @@
 # Exercise the real scripts with fake commands in a disposable directory.
 # -Online also checks the public release against the original combined SQL digest.
 [CmdletBinding()]
-param([switch] $Online)
+param([switch] $Online, [string] $TraefikChart)
+if ($TraefikChart) {
+    $chartPath = (Resolve-Path -LiteralPath $TraefikChart).ProviderPath
+    $helmExe = (Get-Command helm -CommandType Application | Select-Object -First 1).Source
+}
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -23,9 +27,12 @@ $fixture = @{ mode = 'blocked' }
 function Assert-True([bool] $Condition, [string] $Message) {
     if (!$Condition) { throw $Message }
 }
-function Expect-Failure([string] $Pattern) {
+function Expect-Failure([string] $Pattern, [switch] $Publish) {
     $trace.Clear()
-    try { & $prepare -Confirm:$false }
+    try {
+        if ($Publish) { & $prepare -PublishIngress -Confirm:$false }
+        else { & $prepare -Confirm:$false }
+    }
     catch {
         if ($_.Exception.Message -notlike $Pattern) { throw }
         return
@@ -40,21 +47,38 @@ function terraform {
         environment { $target | ConvertTo-Json }
         bootstrap_password { 'fake-admin' }
         marketplace { '{}' }
+        public_ingress { '{}' }
         default { throw 'Unexpected Terraform command' }
     }
 }
 function az {
     $trace.Add('az')
+    if ($args[0] -eq 'network' -and $args[1] -eq 'public-ip') { return $fixture.address }
     switch ($args[1]) {
         show {
             if ($args[0] -eq 'account') { return (@{ id = $target.subscription_id; tenantId = $target.tenant_id } | ConvertTo-Json) }
-            @{ id = $target.cluster_id; tags = @{ purpose = 'featbit-marketplace-test' } } | ConvertTo-Json
+            @{ id = $target.cluster_id; nodeResourceGroup = 'nodes'; tags = @{ purpose = 'featbit-marketplace-test' } } | ConvertTo-Json
         }
         get-credentials { [IO.File]::WriteAllText($args[($args.IndexOf('--file') + 1)], 'test') }
         default { throw 'Unexpected Azure command' }
     }
 }
-function helm { $trace.Add('helm') }
+function helm {
+    if ($args[2] -eq 'traefik') { $trace.Add('helm'); return }
+    Assert-True ($args[2] -eq 'traefik-public' -and $args[3] -eq 'traefik' -and
+        $args -contains '--reset-values' -and $args -contains '--skip-crds' -and
+        $args[($args.IndexOf('--namespace') + 1)] -eq 'traefik-public') 'Wrong public release settings'
+    $trace.Add('public-helm')
+    $json = @($input)[0]
+    $fixture.values = $json | ConvertFrom-Json
+    if ($TraefikChart) {
+        # Only render the supplied local chart. No install or Kubernetes connection.
+        $yaml = $args[($args.IndexOf('--values') + 1)]
+        $render = $json | & $helmExe template traefik-public $chartPath --namespace traefik-public --kube-version 1.33.0 -f $yaml -f -
+        Assert-True ($LASTEXITCODE -eq 0) 'Offline Helm template failed'
+        $fixture.render = $render -join "`n"
+    }
+}
 function Read-Host {
     $trace.Add('prompt')
     ConvertTo-SecureString 'fake-app' -AsPlainText -Force
@@ -62,7 +86,12 @@ function Read-Host {
 function kubectl {
     $global:LASTEXITCODE = 0
     if ($args -contains 'current-context') { return $target.cluster_name }
-    if ($args -contains 'service') { return $target.ingress_ip }
+    if ($args -contains 'ingress') { return (@{items=$fixture.routes} | ConvertTo-Json -Depth 16) }
+    if ($args -contains 'secret') { return $fixture.secretType }
+    if ($args -contains 'service') {
+        if ($args -contains 'traefik-public') { return $fixture.serviceIp }
+        return $target.ingress_ip
+    }
     if ($args -contains 'namespace') {
         if ($args -contains 'create') { $trace.Add('create') }
         if ($args -contains 'delete') { $trace.Add('delete') }
@@ -95,7 +124,7 @@ function Invoke-WebRequest {
 }
 
 try {
-    foreach ($file in 'Prepare-Cluster.ps1', 'Initialize-Database.ps1', 'Get-FeatBitSchema.ps1') {
+    foreach ($file in 'Prepare-Cluster.ps1', 'Initialize-Database.ps1', 'Get-FeatBitSchema.ps1', 'New-PublicIngressValues.ps1', 'traefik-public.yaml', 'traefik-public-rbac.yaml') {
         Copy-Item -LiteralPath (Join-Path $root $file) -Destination $work
     }
     & $prepare -WhatIf
@@ -109,6 +138,92 @@ try {
     $fixture.mode = 'corrupt'
     Expect-Failure '*SHA-256 mismatch*v0.0.0.sql*'
     Assert-True (!($trace -match 'create|exec')) 'Invalid SQL reached PostgreSQL'
+
+    # Old and private states must never publish. Public setup is separate from SQL and private ingress.
+    Expect-Failure '*requires an applied*' -Publish
+    $target.ingress_mode = 'private'
+    Expect-Failure '*requires an applied*' -Publish
+    $target.public_ip = $fixture.address = $fixture.serviceIp = '203.0.113.10'
+    $target.public_ip_resource_group = 'nodes'
+    $target.public_ip_name = 'pip-traefik-test'
+    $target.public_hosts = @{api='api.example.com'; eval='els.example.com'; ui='ui.example.com'}
+    $target.ingress_mode = 'public_all'
+    $fixture.secretType = 'kubernetes.io/tls'
+    $fixture.routes = foreach ($part in 'api','els','ui') {
+        $dns = "$part.example.com"
+        @{
+            metadata = @{name="featbit-$part-ingress"; annotations=@{ignore='never-copy'}}
+            spec = @{
+                ingressClassName = 'nginx'
+                tls = @(@{hosts=@($dns);secretName="custom-$part-tls"})
+                rules = @(@{host=$dns;http=@{paths=@(@{
+                    path='/';backend=@{service=@{name="featbit-$part";port=@{number=80}}}
+                })}})
+            }
+        }
+    }
+
+    $trace.Clear()
+    & $prepare -PublishIngress -WhatIf
+    Assert-True (($trace -join ',') -eq 'tf-environment') 'Public WhatIf contacted infrastructure'
+    & $prepare -SkipDatabase -Confirm:$false
+    Assert-True ($trace -notcontains 'public-helm') 'Private preparation published routes'
+
+    foreach ($mode in 'public_all','public_api_els') {
+        $trace.Clear()
+        $target.ingress_mode = $mode
+        if ($mode -eq 'public_api_els') { $target.public_hosts.Remove('ui') }
+        & $prepare -PublishIngress -Confirm:$false
+        Assert-True (($trace -contains 'public-helm') -and !($trace -match '^(helm|prompt|download|tf-bootstrap_password|create|exec)$')) 'Publish touched private ingress or SQL'
+        $ann = $fixture.values.service.annotations
+        Assert-True ($ann.'service.beta.kubernetes.io/azure-pip-name' -eq 'pip-traefik-test' -and
+            $ann.'service.beta.kubernetes.io/azure-load-balancer-resource-group' -eq 'nodes') 'Wrong Azure IP binding'
+        $routes = @($fixture.values.extraObjects | Where-Object { $_.kind -eq 'Ingress' })
+        Assert-True ($routes.Count -eq $target.public_hosts.Count) 'Wrong number of public routes'
+        foreach ($dns in $target.public_hosts.Values) {
+            $part = $dns.Split('.')[0]
+            $route = @($routes | Where-Object { $_.spec.rules[0].host -eq $dns })
+            Assert-True ($route.Count -eq 1 -and $route[0].metadata.namespace -eq 'featbit' -and
+                $route[0].metadata.labels.'featbit.co/exposure' -eq 'public' -and
+                $route[0].spec.ingressClassName -eq 'featbit-public' -and
+                $route[0].spec.tls[0].secretName -eq "custom-$part-tls" -and
+                $route[0].spec.rules[0].http.paths[0].backend.service.name -eq "featbit-$part") "Bad route for $dns"
+        }
+        if ($TraefikChart) {
+            $render = $fixture.render
+            $objects = ($render -replace '(?m)^\s*#.*$', '') -split '(?m)^---'
+            $clusterRoles = @($objects | Where-Object { $_ -match '(?m)^kind: ClusterRole\s*$' })
+            $roles = @($objects | Where-Object { $_ -match '(?m)^kind: Role\s*$' })
+            Assert-True ($clusterRoles.Count -eq 1 -and $clusterRoles[0] -notmatch 'secrets' -and
+                $clusterRoles[0] -match 'ingressclasses' -and $roles.Count -eq 1 -and
+                $roles[0] -match '(?m)^  namespace: featbit\s*$' -and $roles[0] -match 'secrets') 'Unexpected public RBAC scope'
+            Assert-True ($render.Contains('--providers.kubernetesingress.ingressClass=featbit-public') -and
+                $render.Contains('--providers.kubernetesingress.namespaces=featbit') -and
+                $render.Contains('--providers.kubernetesingress.ingressendpoint.ip=203.0.113.10') -and
+                !$render.Contains('ingressendpoint.publishedservice=') -and
+                $render.Contains('--providers.kubernetesingress.labelSelector=featbit.co/exposure=public') -and
+                $render -notmatch '--providers.kubernetes(crd|ingressnginx|gateway)|never-copy|azure-load-balancer-internal' -and
+                $render -match 'ingressclass.kubernetes.io/is-default-class: "false"' -and
+                $render -match 'type: LoadBalancer' -and $render -match '- port: 443' -and
+                $render -notmatch '- port: 80\b' -and $render.Contains('pip-traefik-test') -and
+                [regex]::Matches($render, '(?m)^kind: Ingress$').Count -eq $routes.Count -and
+                $render.Contains('ui.example.com') -eq ($mode -eq 'public_all')) 'Rendered public listener leaked a route or was misconfigured'
+        }
+    }
+
+    $fixture.routes[0].spec.rules[0].host = 'ui.example.com'
+    Expect-Failure '*Unexpected host*' -Publish
+    Assert-True ($trace -notcontains 'public-helm') 'Host mismatch reached Helm'
+    $fixture.routes[0].spec.rules[0].host = 'api.example.com'
+    $fixture.secretType = 'Opaque'
+    Expect-Failure '*kubernetes.io/tls*' -Publish
+    Assert-True ($trace -notcontains 'public-helm') 'Invalid TLS type reached Helm'
+    $fixture.secretType = 'kubernetes.io/tls'
+    $fixture.serviceIp = '203.0.113.11'
+    Expect-Failure '*Expected the public load balancer*' -Publish
+    $fixture.address = '203.0.113.11'
+    Expect-Failure '*Reserved public IP*' -Publish
+    Assert-True ($trace -notcontains 'public-helm') 'Public IP mismatch reached Helm'
 
     if ($Online) {
         $fixture.mode = 'success'

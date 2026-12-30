@@ -3,12 +3,16 @@ mock_provider "azurerm" {}
 mock_provider "random" {}
 
 variables {
-  tenant_id               = "11111111-2222-3333-4444-555555555555"
-  subscription_id         = "66666666-7777-8888-9999-000000000000"
-  restrict_aks_api_access = null # Exercise the secure default even with a local opt-out.
-  operator_ipv4           = "192.0.2.14"
-  ingress_hostnames       = null
-  enable_cloudflare_tls   = false
+  tenant_id                = "11111111-2222-3333-4444-555555555555"
+  subscription_id          = "66666666-7777-8888-9999-000000000000"
+  restrict_aks_api_access  = null # Exercise the secure default even with a local opt-out.
+  operator_ipv4            = "192.0.2.14"
+  ingress_mode             = null # Use the private default, even with a public tfvars file.
+  ingress_hostnames        = null
+  enable_cloudflare_tls    = false
+  azure_dns_zone           = null
+  manage_azure_dns_records = false
+  enable_azure_dns_tls     = false
 }
 
 run "standard" {
@@ -65,6 +69,107 @@ run "standard" {
     )
     error_message = "Private ingress, DNS, and the installer must agree."
   }
+}
+
+run "private_default" {
+  command = plan
+  assert {
+    condition = (
+      output.environment.ingress_mode == "private" &&
+      length(azurerm_public_ip.ingress) == 0 &&
+      output.environment.public_ip == null &&
+      output.environment.public_ip_name == null &&
+      output.environment.public_ip_resource_group == null &&
+      length(output.environment.public_hosts) == 0 &&
+      length(output.public_ingress.dns_a_records) == 0
+    )
+    error_message = "The default must allocate no public frontend or public DNS entries."
+  }
+}
+
+run "public_api_els" {
+  command = plan
+  variables {
+    ingress_mode = "public_api_els"
+    ingress_hostnames = {
+      ui   = "ui.featbit.test"
+      api  = "api.example.com"
+      eval = "els.example.com"
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_public_ip.ingress) == 1 &&
+      azurerm_public_ip.ingress[0].sku == "Standard" &&
+      azurerm_public_ip.ingress[0].allocation_method == "Static" &&
+      azurerm_public_ip.ingress[0].ip_version == "IPv4" &&
+      output.environment.ingress_mode == "public_api_els" &&
+      output.environment.public_hosts == { api = "api.example.com", eval = "els.example.com" } &&
+      toset(keys(output.public_ingress.dns_a_records)) == toset(["api.example.com", "els.example.com"])
+    )
+    error_message = "Only API and ELS should share the public IPv4 when the UI is private."
+  }
+
+  assert {
+    condition = (
+      output.marketplace.ingress_class == "nginx" &&
+      length(azurerm_private_dns_a_record.ingress) == 3 &&
+      alltrue([for r in azurerm_private_dns_a_record.ingress : one(r.records) == local.ingress_ip]) &&
+      one(azurerm_kubernetes_cluster.test.api_server_access_profile[0].authorized_ip_ranges) == "192.0.2.14/32" &&
+      !azurerm_postgresql_flexible_server.test.public_network_access_enabled &&
+      azurerm_managed_redis.test[0].public_network_access == "Disabled"
+    )
+    error_message = "Public ingress must preserve all private routes and the AKS, PostgreSQL and Redis restrictions."
+  }
+}
+
+run "public_all" {
+  command = plan
+  variables {
+    ingress_mode = "public_all"
+    ingress_hostnames = {
+      ui   = "ui.example.com"
+      api  = "api.example.com"
+      eval = "els.example.com"
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_public_ip.ingress) == 1 &&
+      output.environment.ingress_mode == "public_all" &&
+      output.environment.public_hosts == var.ingress_hostnames &&
+      toset(keys(output.public_ingress.dns_a_records)) == toset(values(var.ingress_hostnames)) &&
+      output.cloudflare_tls == null
+    )
+    error_message = "Public UI, API and ELS should share one public IP independently of Cloudflare."
+  }
+}
+
+run "reject_unknown_ingress_mode" {
+  command = plan
+  variables { ingress_mode = "public" }
+  expect_failures = [var.ingress_mode]
+}
+
+run "reject_missing_public_hostnames" {
+  command = plan
+  variables { ingress_mode = "public_api_els" }
+  expect_failures = [azurerm_public_ip.ingress]
+}
+
+run "reject_local_public_ui" {
+  command = plan
+  variables {
+    ingress_mode = "public_all"
+    ingress_hostnames = {
+      ui   = "ui.featbit.test"
+      api  = "api.example.com"
+      eval = "els.example.com"
+    }
+  }
+  expect_failures = [azurerm_public_ip.ingress]
 }
 
 run "reject_missing_operator_ip" {

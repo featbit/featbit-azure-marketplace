@@ -1,0 +1,62 @@
+# Separate from the private ingress controller. Only the opt-in routes in
+# extraObjects (generated from the installed FeatBit ingresses) are eligible.
+fullnameOverride: traefik-public
+deployment:
+  replicas: 2
+
+# Use traefik-public-rbac.yaml. The default ClusterRole reads all Secrets,
+# and the chart's namespaced mode disables IngressClass lookup.
+rbac:
+  enabled: false
+
+ingressClass:
+  enabled: true
+  isDefaultClass: false
+  name: featbit-public
+
+providers:
+  kubernetesCRD:
+    enabled: false
+  kubernetesGateway:
+    enabled: false
+  kubernetesIngressNGINX:
+    enabled: false
+  kubernetesIngress:
+    enabled: true
+    namespaces: [featbit]
+    # The public Service lives outside the watched namespace. Supply the verified
+    # static IP as ingressEndpoint.ip instead of watching another namespace.
+    publishedService:
+      enabled: false
+    ingressClass: featbit-public
+    labelSelector: "featbit.co/exposure=public"
+
+ports:
+  web:
+    enabled: false
+    expose:
+      default: false
+  websecure:
+    expose:
+      default: true
+    exposedPort: 443
+
+# AKS uses the static Standard IP selected by name and resource group at publish time.
+service:
+  spec:
+    type: LoadBalancer
+    externalTrafficPolicy: Local
+  annotations:
+    service.beta.kubernetes.io/azure-load-balancer-tcp-idle-timeout: "30"
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/instance: traefik-public-traefik-public

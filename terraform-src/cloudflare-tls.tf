@@ -8,7 +8,6 @@ variable "enable_cloudflare_tls" {
 }
 
 locals {
-  tls_secrets = { ui = "featbit-ui-tls", api = "featbit-api-tls", eval = "featbit-els-tls" }
   issuer_name = "featbit-letsencrypt"
 }
 

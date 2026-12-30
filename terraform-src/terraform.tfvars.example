@@ -10,14 +10,35 @@ enable_redis        = true
 restrict_aks_api_access = true
 operator_ipv4           = "<your public IPv4 address>"
 
-# Optional private ingress names under a domain you control. Defaults to *.featbit.test.
+# All three hosts have private routes. Public modes also require custom
+# hostnames, HTTPS certificates and a separate public Traefik controller.
+# Choose private (default), public_api_els (private UI), or public_all.
+ingress_mode = "private"
+
+# Replace these examples with your own hostnames before choosing a public mode.
+# Publish only the A records shown by terraform output public_ingress.
 # ingress_hostnames = {
 #   ui   = "test-ui.example.com"
 #   api  = "test-api.example.com"
 #   eval = "test-els.example.com"
 # }
 
-# Optional for custom hostnames on Cloudflare. See the README for the manual cert-manager step.
+# Optional Azure DNS automation. Use an existing delegated public zone in
+# this subscription. Choose a dedicated subdomain and unused record names.
+# azure_dns_zone = {
+#   name                = "example.com"
+#   resource_group_name = "rg-dns"
+# }
+
+# Enable before planning for DNS-01 certificates on all three custom names.
+# After private setup run .\Prepare-Cluster.ps1 -ConfigureAzureTls.
+enable_azure_dns_tls = false
+
+# Enable only after publishing and checking public routes. Terraform will
+# manage A records for the selected public names. Leave off for manual DNS.
+manage_azure_dns_records = false
+
+# Alternative to Azure DNS TLS. Leave both TLS options off for your own certs.
 # enable_cloudflare_tls = true
 
 # Optional sizing. Uncomment only the settings you want to change.

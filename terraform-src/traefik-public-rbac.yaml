@@ -1,0 +1,60 @@
+# Traefik 3.8's native Ingress provider watches nodes and IngressClasses
+# cluster-wide. All application data, including TLS Secrets, stays namespace-scoped.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: featbit-public-discovery
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingressclasses"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: featbit-public-discovery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: featbit-public-discovery
+subjects:
+  - kind: ServiceAccount
+    name: traefik-public
+    namespace: traefik-public
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: featbit-public
+  namespace: featbit
+rules:
+  - apiGroups: [""]
+    resources: ["services", "secrets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses/status"]
+    resourceNames: ["featbit-public-api", "featbit-public-els", "featbit-public-ui"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: featbit-public
+  namespace: featbit
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: featbit-public
+subjects:
+  - kind: ServiceAccount
+    name: traefik-public
+    namespace: traefik-public

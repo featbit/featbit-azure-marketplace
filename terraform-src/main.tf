@@ -13,6 +13,9 @@ locals {
     eval = "eval.featbit.test"
   } : var.ingress_hostnames
 
+  # Both cert-manager issuers write the same Marketplace TLS Secret names.
+  tls_secrets = { ui = "featbit-ui-tls", api = "featbit-api-tls", eval = "featbit-els-tls" }
+
   # With real domains, keep private answers scoped to the three names, leaving sibling records visible.
   app_zones = var.ingress_hostnames == null ? tomap({ app = "featbit.test" }) : tomap(local.ingress_hosts)
   dns_zones = merge(
@@ -95,6 +98,11 @@ resource "azurerm_kubernetes_cluster" "test" {
   dns_prefix          = local.name
   sku_tier            = "Free"
   tags                = local.tags
+
+  # OIDC cannot be disabled after activation. Leave it provider-managed when
+  # Azure DNS TLS is off so removing the solver does not replace the cluster.
+  oidc_issuer_enabled       = var.enable_azure_dns_tls ? true : null
+  workload_identity_enabled = var.enable_azure_dns_tls ? true : null
 
   identity {
     type         = "UserAssigned"

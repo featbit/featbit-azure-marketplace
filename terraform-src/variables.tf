@@ -49,9 +49,20 @@ variable "resource_group_name" {
   }
 }
 
+variable "ingress_mode" {
+  type        = string
+  description = "Keep all routes private, publish API and ELS only, or publish all three hosts including the UI."
+  default     = "private"
+  nullable    = false
+  validation {
+    condition     = contains(["private", "public_api_els", "public_all"], var.ingress_mode)
+    error_message = "Set ingress_mode to private, public_api_els, or public_all."
+  }
+}
+
 variable "ingress_hostnames" {
   type        = object({ ui = string, api = string, eval = string })
-  description = "Optional private UI, API and Evaluation Server hostnames. Each custom hostname gets its own private DNS zone."
+  description = "UI, API and Evaluation Server hostnames. Required for public modes. Each custom hostname also has a private DNS zone."
   default     = null
   validation {
     condition = var.ingress_hostnames == null ? true : (

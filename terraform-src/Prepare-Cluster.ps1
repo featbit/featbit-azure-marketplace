@@ -1,21 +1,29 @@
 #requires -Version 7.3
 <#
 .SYNOPSIS
-Configures internal ingress on the test AKS cluster from this Terraform state.
-Initializes a fresh PostgreSQL server by default. Never installs FeatBit.
+Prepares private ingress and initializes a fresh PostgreSQL server by default.
+Run -PublishIngress separately after installing FeatBit through Marketplace.
 .PARAMETER SkipDatabase
 Refresh only the cluster credentials and ingress. Use this on an already initialized server.
+.PARAMETER ConfigureAzureTls
+Set up automatic Let's Encrypt certificates via Azure DNS. Skips database and ingress setup.
+.PARAMETER PublishIngress
+Publish only the HTTPS hosts selected in the applied Terraform state. Skips database and private ingress setup.
 .PARAMETER FeatBitRepo
 Optional path to a local Git repository with the original 6.1.5 tag for offline SQL loading.
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High', DefaultParameterSetName = 'Initialize')]
 param(
     [Parameter(ParameterSetName = 'Initialize')] [ValidateNotNullOrEmpty()] [string] $FeatBitRepo,
-    [Parameter(ParameterSetName = 'IngressOnly')] [switch] $SkipDatabase
+    [Parameter(ParameterSetName = 'IngressOnly')] [switch] $SkipDatabase,
+    [Parameter(ParameterSetName = 'AzureTls', Mandatory)] [switch] $ConfigureAzureTls,
+    [Parameter(ParameterSetName = 'Publish', Mandatory)] [switch] $PublishIngress
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($PSCmdlet.ParameterSetName -eq 'Publish' -and !$PublishIngress) { return }
+if ($PSCmdlet.ParameterSetName -eq 'AzureTls' -and !$ConfigureAzureTls) { return }
 $tf = "-chdir=$PSScriptRoot"
 $e = terraform $tf output -json environment | ConvertFrom-Json
 if ($e.resource_group -notmatch '^rg-featbit-marketplace-test(-[a-z0-9]{1,12})?$' -or
@@ -26,7 +34,23 @@ if ($e.resource_group -notmatch '^rg-featbit-marketplace-test(-[a-z0-9]{1,12})?$
 $localDir = Join-Path $PSScriptRoot '.local'
 $kubeconfig = Join-Path $localDir "$($e.cluster_name).yaml"
 $action = 'Get isolated credentials and install the internal Traefik ingress controller'
-if (!$SkipDatabase) {
+if ($ConfigureAzureTls) {
+    if (!$e.azure_dns_tls_enabled) { throw 'Azure TLS requires an applied enable_azure_dns_tls = true configuration.' }
+    $tls = terraform $tf output -json azure_dns_tls | ConvertFrom-Json
+    $solver = $tls.issuer.spec.acme.solvers[0]
+    if ($solver.dns01.azureDNS.subscriptionID -ne $e.subscription_id -or $tls.certificates.Count -ne 3) {
+        throw 'Invalid Azure DNS TLS configuration. Check the Terraform workspace.'
+    }
+    $names = $solver.selector.dnsNames -join ', '
+    $action = "Configure cert-manager and request public Let's Encrypt certificates for $names via Azure DNS"
+} elseif ($PublishIngress) {
+    if ($e.ingress_mode -notin 'public_api_els', 'public_all' -or
+        !$e.public_ip -or !$e.public_ip_name -or !$e.public_ip_resource_group) {
+        throw 'Public ingress requires an applied public_api_els or public_all Terraform configuration.'
+    }
+    $hostsToPublish = $e.public_hosts.PSObject.Properties.Value -join ', '
+    $action = "Publish $hostsToPublish on the internet at $($e.public_ip):443 ($($e.ingress_mode))"
+} elseif (!$SkipDatabase) {
     $action += " and verify the FeatBit 6.1.5 scripts and initialize $($e.postgres_host)"
 }
 if (!$PSCmdlet.ShouldProcess($e.cluster_id, $action)) { return }
@@ -46,12 +70,51 @@ az aks get-credentials --subscription $e.subscription_id -g $e.resource_group -n
 $context = kubectl --kubeconfig $kubeconfig config current-context
 if ($context -ne $e.cluster_name) { throw 'Unexpected AKS context.' }
 $k = @('--kubeconfig', $kubeconfig, '--context', $context)
-kubectl @k apply -f (Join-Path $PSScriptRoot 'ingress-class.yaml')
-
 # Use isolated Helm repository settings even when the operator has other charts cached.
 $cache = Join-Path $localDir 'helm-cache'
 New-Item -ItemType Directory -Force -Path $cache | Out-Null
-helm upgrade --install traefik traefik --repo https://traefik.github.io/charts --version 43.0.0 --kubeconfig $kubeconfig --kube-context $context --repository-cache $cache --repository-config (Join-Path $localDir 'helm-repositories.yaml') --namespace traefik --create-namespace --values (Join-Path $PSScriptRoot 'traefik.yaml') --atomic --timeout 10m
+if ($ConfigureAzureTls) {
+    if (!$cluster.oidcIssuerProfile.enabled -or !$cluster.securityProfile.workloadIdentity.enabled) {
+        throw 'AKS must have both OIDC and Workload Identity enabled for Azure DNS TLS.'
+    }
+    . (Join-Path $PSScriptRoot 'Install-AzureDnsTls.ps1')
+    Install-AzureDnsTls -Config $tls -Kubeconfig $kubeconfig -Context $context -Cache $cache
+    return
+}
+
+$helmOptions = @('--repo', 'https://traefik.github.io/charts', '--version', '43.0.0',
+    '--kubeconfig', $kubeconfig, '--kube-context', $context, '--repository-cache', $cache,
+    '--repository-config', (Join-Path $localDir 'helm-repositories.yaml'),
+    '--create-namespace', '--atomic', '--timeout', '10m')
+
+if ($PublishIngress) {
+    if ($cluster.nodeResourceGroup -ne $e.public_ip_resource_group) {
+        throw 'Public IP resource group does not match the AKS node resource group.'
+    }
+    $address = az network public-ip show --subscription $e.subscription_id -g $e.public_ip_resource_group -n $e.public_ip_name --query ipAddress -o tsv
+    if ($address -ne $e.public_ip) { throw 'Reserved public IP does not match Terraform state.' }
+
+    $existing = kubectl @k -n featbit get ingress -o json | ConvertFrom-Json
+    $values = & (Join-Path $PSScriptRoot 'New-PublicIngressValues.ps1') -Environment $e -Ingress $existing.items
+    foreach ($route in $values.extraObjects) {
+        $secret = $route.spec.tls[0].secretName
+        $type = kubectl @k -n featbit get secret $secret -o 'jsonpath={.type}'
+        if ($type -ne 'kubernetes.io/tls') { throw "Expected a kubernetes.io/tls Secret named $secret." }
+    }
+
+    # Keep the scoped permissions and selected routes in the same Helm release.
+    # Helm removes the UI route on a successful switch back to public_api_els.
+    $values.extraObjects += (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'traefik-public-rbac.yaml'))
+    $values | ConvertTo-Json -Depth 16 -Compress |
+        helm upgrade --install traefik-public traefik @helmOptions --namespace traefik-public --skip-crds --reset-values --values (Join-Path $PSScriptRoot 'traefik-public.yaml') --values -
+    $ip = kubectl @k -n traefik-public get service traefik-public -o 'jsonpath={.status.loadBalancer.ingress[*].ip}'
+    if ($ip -ne $e.public_ip) { throw "Expected the public load balancer at $($e.public_ip). Check Azure permissions and the Service." }
+    terraform $tf output public_ingress
+    return
+}
+
+kubectl @k apply -f (Join-Path $PSScriptRoot 'ingress-class.yaml')
+helm upgrade --install traefik traefik @helmOptions --namespace traefik --values (Join-Path $PSScriptRoot 'traefik.yaml')
 $ips = kubectl @k -n traefik get service traefik -o 'jsonpath={.status.loadBalancer.ingress[*].ip}'
 if ($ips -ne $e.ingress_ip) { throw "Expected an internal load balancer at $($e.ingress_ip). Check the Service and Azure permissions." }
 
@@ -68,3 +131,6 @@ if (!$SkipDatabase) {
 }
 Write-Host "Isolated kubeconfig: $kubeconfig"
 terraform $tf output marketplace
+if ($e.ingress_mode -in 'public_api_els', 'public_all') {
+    Write-Host 'After installing and securing FeatBit, run .\Prepare-Cluster.ps1 -PublishIngress to reconcile the public routes.'
+}
