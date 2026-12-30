@@ -16,6 +16,58 @@ Set-Location featbit-azure-marketplace/terraform-src
 
 **Existing checkout?** If you already provisioned resources from the repository root, keep using the same Terraform state and workspace. Back up your local state and move it, your private `terraform.tfvars` and any cluster credentials in `.local/` into `terraform-src/` before reinitializing. Stop if the plan unexpectedly proposes to recreate the environment.
 
+## Architecture overview
+
+This diagram shows the default private network for **Standard** with [optional HTTPS](#azure-dns-and-tls-options). For **Standalone**, omit Redis and its private endpoint. Solid lines show application traffic. Dotted lines show DNS lookups and certificate management.
+
+```mermaid
+flowchart TB
+    Clients["Browser or SDK<br/>Private network access"]
+    subgraph Azure["Customer Azure subscription"]
+        DNS["Azure Private DNS"]
+        subgraph VNet["Virtual network · 10.82.0.0/16"]
+            LB["Internal load balancer<br/>10.82.0.240"]
+            subgraph AKS["AKS cluster"]
+                Ingress["Traefik · TLS termination<br/>Configurable replicas"]
+                CM["cert-manager"]
+                Certs["TLS Secrets"]
+                UI["FeatBit UI"]
+                API["FeatBit API"]
+                ELS["Evaluation Server"]
+            end
+            PG[("PostgreSQL Flexible Server<br/>Private subnet · TLS 5432")]
+            PE["Private endpoint"]
+        end
+        Cache[("Azure Managed Redis<br/>TLS 10000")]
+    end
+
+    Clients -.->|Resolve hostnames| DNS
+    Clients -->|HTTPS / WSS| LB
+    LB -->|TCP 443| Ingress
+    Ingress --> UI
+    Ingress --> API
+    Ingress --> ELS
+    API --> PG
+    ELS --> PG
+    API --> PE
+    ELS --> PE
+    PE --> Cache
+    Ingress -.->|Reads| Certs
+    CM -.->|Updates| Certs
+    CM -.-> LE["Let's Encrypt"]
+    CM -.->|Writes TXT| PublicDNS["Public DNS · Azure DNS or Cloudflare"]
+    LE -.->|DNS-01| PublicDNS
+
+    classDef ingress fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef app fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    classDef storage fill:#f3e8ff,stroke:#9333ea,color:#3b0764
+    class LB,Ingress ingress
+    class UI,API,ELS app
+    class PG,Cache,PE storage
+```
+
+Azure Private DNS resolves the UI, API and Evaluation Server hostnames to the same private IP. Traefik routes requests by hostname across the three FeatBit services. SDKs send events over HTTPS and receive flag updates over WSS through the Evaluation Server. Clients on this path need private routing and DNS access. For DNS-01, cert-manager temporarily publishes validation TXT records in public DNS. Both the Azure DNS and customer-supplied certificate paths work without Cloudflare.
+
 For [public ingress](#choose-ingress-access), internet clients connect to a static public IP on Azure Standard Load Balancer. It forwards TCP 443 to a separate Traefik controller that terminates TLS and routes by hostname. All three private routes remain available inside the VNet. You can use any public DNS provider.
 
 ## What you get
@@ -151,6 +203,8 @@ For a public mode, review `terraform output public_ingress`. Terraform reserves 
 > [!IMPORTANT]
 > `Prepare-Cluster.ps1` now initializes PostgreSQL by default. For an existing database or an ingress refresh, use `.\Prepare-Cluster.ps1 -SkipDatabase`. This skips SQL downloads, password prompts and database access.
 
+To override the single-pod default, [configure Traefik replicas and resources](#configure-traefik-replicas-and-resources) before running the script.
+
 On a **fresh** server, run these commands from `terraform-src/`. Save a random password of at least 24 alphanumeric characters for `featbitapp` in a password manager. You will need it during Marketplace installation.
 
 ```powershell
@@ -168,12 +222,48 @@ A temporary client pod connects over verified TLS. It checks for an existing `fe
 
 If your workstation cannot reach GitHub, run `.\Prepare-Cluster.ps1 -FeatBitRepo C:\path\to\featbit` with a Git checkout containing the original FeatBit 6.1.5 tag. The same integrity checks apply.
 
+### Configure Traefik replicas and resources
+
+The pinned Helm chart defaults to one Traefik pod. To spread traffic across two nodes, append these example settings at the top level of [traefik.yaml](terraform-src/traefik.yaml). Keep the existing provider and internal load balancer settings. Adjust `deployment.replicas` and the per-pod `resources` to fit your workload.
+
+```yaml
+deployment:
+  replicas: 2
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
+```
+
+With two eligible nodes, the [spread constraint](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/) distributes two replicas 1+1 or three replicas 2+1. In either case, a node failure can leave just one pod running. The disruption budget limits voluntary evictions to one pod at a time.
+
+For a fresh cluster, save your changes before running step 3. To resize an existing installation, run `.\Prepare-Cluster.ps1 -SkipDatabase` from `terraform-src/` after editing the file. Check the **NODE** column in the next step.
+
+Existing WebSockets stay on the original pod until they close. Clients must reconnect if that pod stops. To size the deployment, test sustained WSS connections, flag updates and a burst of reconnects through the private load balancer. Monitor both Traefik and the Evaluation Server. The [local port-forward](#https-and-secure-websockets) reaches a single pod.
+
 ### Verify ingress and Redis
 
 ```powershell
 $e = terraform output -json environment | ConvertFrom-Json
 $k = @('--kubeconfig', (Join-Path $PWD ".local/$($e.cluster_name).yaml"))
 kubectl @k -n traefik get service traefik
+kubectl @k -n traefik get pods -l app.kubernetes.io/name=traefik -o wide
 terraform output marketplace
 ```
 
