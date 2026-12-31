@@ -6,11 +6,11 @@ Run FeatBit in your own Azure subscription. The Marketplace extension installs t
 
 ## Choose your starting point
 
-| What you have | Where to start | On the Redis tab |
+| Your setup | Where to start | On the Redis tab |
 | --- | --- | --- |
-| AKS and PostgreSQL, without Redis | [Prepare the FeatBit database and application login](docs/postgresql-only.md) | Switch to **Standalone (PostgreSQL only)** |
-| AKS, PostgreSQL and Redis | [Test Redis access from AKS over TLS](docs/postgresql-and-redis.md) | Keep **Standard (PostgreSQL + Redis)** |
-| An Azure subscription with no infrastructure yet | [Create a test environment with Terraform](docs/terraform.md) | Use the `tier` from `terraform output marketplace` |
+| AKS and PostgreSQL, without Redis | [Deploy with existing PostgreSQL](docs/postgresql-only.md) | Switch to **Standalone (PostgreSQL only)** |
+| AKS, PostgreSQL and Redis | [Deploy with existing PostgreSQL and Redis](docs/postgresql-and-redis.md) | Keep **Standard (PostgreSQL + Redis)** |
+| You want separate resources for FeatBit in your Azure subscription | [Provision dedicated Azure infrastructure for FeatBit with Terraform](docs/terraform.md) | Use the `tier` from `terraform output marketplace` |
 
 **PostgreSQL is required. Redis is optional.** Standalone uses PostgreSQL for storage and messaging. It still supports multiple replicas of all three services. Standard adds Redis for caching and messaging. Choose either topology on either plan.
 
@@ -31,9 +31,9 @@ In the Terraform example, all three private routes remain available. PostgreSQL 
 
 ## Installation and operations
 
-1. Prepare [existing infrastructure](docs/existing-infrastructure.md) or [new Azure test resources](docs/terraform.md). Choose [DNS and certificates](docs/dns-and-tls.md) before provisioning.
+1. Prepare [existing infrastructure](docs/existing-infrastructure.md) or [provision dedicated Azure infrastructure for FeatBit with Terraform](docs/terraform.md). Choose [DNS and certificates](docs/dns-and-tls.md) before provisioning.
 2. Follow the [Marketplace wizard](docs/marketplace.md). Review [replicas, autoscaling and pod resources](docs/scaling.md) for each service.
-3. [Verify the installation](docs/operations.md) privately before publishing any routes. See [updates](docs/operations.md#updates) and [test environment cleanup](docs/terraform.md#clean-up-the-disposable-environment).
+3. [Verify the installation](docs/operations.md) privately before publishing any routes. See [updates](docs/operations.md#updates) and [cleanup for disposable resources](docs/terraform.md#clean-up-the-disposable-environment).
 
 ## Get support
 

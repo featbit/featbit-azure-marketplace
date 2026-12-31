@@ -1,15 +1,17 @@
-# Create a test environment with Terraform
+# Provision dedicated Azure infrastructure for FeatBit with Terraform
 
 [Deployment guide](../README.md) · [Support](../README.md#get-support)
+
+Use Terraform to provision [dedicated Azure resources](architecture.md#what-you-get) for FeatBit in your subscription, including AKS, PostgreSQL, optional Redis and networking. Run the PowerShell script to prepare private ingress, the database and optional TLS certificates. Once the infrastructure is ready, [install FeatBit through Azure Marketplace](marketplace.md).
 
 > [!IMPORTANT]
 > Use a new, disposable resource group. The example uses small, single-instance data services, demo data and local AKS credentials. Never run these scripts against a production database or shared cluster.
 
-You run the commands in your own subscription. Terraform creates the [Azure resources](architecture.md#what-you-get). PowerShell prepares private ingress, the database and optional certificates. You then create the FeatBit extension in Marketplace. Supply your own public domain and DNS zone if needed. The example creates no VPN or peering.
+Supply your own public domain and DNS zone if needed. The example creates no VPN or peering.
 
 1. [Check the target](#1-check-the-target) and edit `terraform.tfvars`. Choose `enable_redis = false` for PostgreSQL only or `true` for Standard. Choose the [ingress mode](#choose-ingress-access) separately.
 2. [Review the plan and provision](#2-review-and-provision), then [prepare ingress and PostgreSQL](#3-prepare-ingress-and-the-database). Choose one certificate path for HTTPS.
-3. [Install from Marketplace](marketplace.md), [verify private access](operations.md#verify-the-installation) and publish only the routes you need. [Clean up](#clean-up-the-disposable-environment) when testing ends.
+3. [Install from Marketplace](marketplace.md), [verify private access](operations.md#verify-the-installation) and publish only the routes you need. When you retire a disposable installation, [clean up its resources](#clean-up-the-disposable-environment).
 
 Run the following in PowerShell, then stay in [terraform-src/](../terraform-src/) for the remaining commands.
 
@@ -32,8 +34,8 @@ Use PowerShell 7.3+, Terraform 1.5+, Azure CLI, kubectl and Helm 3. Git is only 
 Run from the directory containing `versions.tf`. Verify the intended account, tenant, subscription and group before proceeding.
 
 ```powershell
-$tenant = Read-Host 'Test tenant ID'
-$subscription = Read-Host 'Test subscription ID'
+$tenant = Read-Host 'Azure tenant ID'
+$subscription = Read-Host 'Azure subscription ID'
 az login --tenant $tenant
 az account show --subscription $subscription --query '{account:user.name,tenant:tenantId,subscription:id}' -o table
 az group exists --subscription $subscription --name rg-featbit-marketplace-test
@@ -193,4 +195,4 @@ helm uninstall traefik --kubeconfig $cfg --kube-context $e.cluster_name --namesp
 terraform plan -destroy '-out=cleanup.tfplan'
 ```
 
-Check every deletion, including the database and cache. After checking that only the disposable stack is targeted, run `terraform apply cleanup.tfplan`. Confirm the test and AKS node resource groups are gone. Securely dispose of the local state, backups, plans and credentials after verification. Never run a separate group-deletion script on this stack.
+Check every deletion, including the database and cache. After checking that only the disposable stack is targeted, run `terraform apply cleanup.tfplan`. Confirm the dedicated FeatBit resource group and the AKS node resource group are gone. Securely dispose of the local state, backups, plans and credentials after verification. Never run a separate group-deletion script on this stack.
