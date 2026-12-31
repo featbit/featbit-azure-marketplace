@@ -6,11 +6,11 @@ Run FeatBit in your own Azure subscription. The Marketplace extension installs t
 
 ## Choose your starting point
 
-| What you have | Where to start | What to select on the Redis tab |
+| What you have | Where to start | On the Redis tab |
 | --- | --- | --- |
-| AKS, networking and PostgreSQL | [Check existing infrastructure](docs/existing-infrastructure.md), then [follow the wizard guide](docs/marketplace.md) | **Standalone (PostgreSQL only)** |
-| AKS, networking, PostgreSQL and Redis | [Check existing infrastructure](docs/existing-infrastructure.md), then [follow the wizard guide](docs/marketplace.md) | **Standard (PostgreSQL + Redis)** |
-| An Azure subscription and no infrastructure yet | [Create a test environment with Terraform](docs/terraform.md), then install from Marketplace | Match the `tier` from `terraform output marketplace` |
+| AKS and PostgreSQL, without Redis | [Prepare the FeatBit database and application login](docs/postgresql-only.md) | Switch to **Standalone (PostgreSQL only)** |
+| AKS, PostgreSQL and Redis | [Test Redis access from AKS over TLS](docs/postgresql-and-redis.md) | Keep **Standard (PostgreSQL + Redis)** |
+| An Azure subscription with no infrastructure yet | [Create a test environment with Terraform](docs/terraform.md) | Use the `tier` from `terraform output marketplace` |
 
 **PostgreSQL is required. Redis is optional.** Standalone uses PostgreSQL for storage and messaging. It still supports multiple replicas of all three services. Standard adds Redis for caching and messaging. Choose either topology on either plan.
 

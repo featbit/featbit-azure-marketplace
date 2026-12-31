@@ -2,19 +2,22 @@
 
 [Deployment guide](../README.md) · [Support](../README.md#get-support)
 
-Skip the Terraform and bootstrap scripts. Gather the following with your platform team, then go directly to [the Marketplace form](marketplace.md).
+Use your existing resources directly. Skip the Terraform and bootstrap scripts. Choose the guide that matches how you want to run FeatBit.
+
+- [PostgreSQL only](postgresql-only.md) covers the schema, application login and switching the installer to Standalone.
+- [PostgreSQL and Redis](postgresql-and-redis.md) covers Redis connectivity, authentication and the Standard connection fields.
+
+## AKS and network checklist
 
 | Check | What you need |
 | --- | --- |
 | AKS | Subscription, resource group and cluster name. Use Linux amd64 nodes with enough [CPU and memory](scaling.md) for the selected replicas plus rollout capacity. The defaults request 3.5 vCPU and 6.5 GiB at minimum. Check the [AKS Marketplace prerequisites](https://learn.microsoft.com/azure/aks/deploy-marketplace), permission to install extensions, image pull access and the availability of the `featbit` namespace. Plan for one installation per cluster. |
 | Ingress | One NGINX-compatible class serving all three hosts. Use an **internal** class for any mixed or private setup. Confirm that your controller handles that class and supports long-lived WebSockets. |
 | DNS and TLS | Three distinct names, for example `flags.example.com`, `api.example.com` and `eval.example.com`. Point private DNS to your internal controller. Prepare matching `kubernetes.io/tls` Secrets in `featbit` and arrange renewal. Verify that only intended public routes exist. |
-| PostgreSQL | A database with the [matching schema](#prepare-your-own-postgresql-database), an application login and its password. Check DNS, routing, firewall rules and server certificate trust from AKS. |
-| Redis (Standard only) | A reachable Redis hostname, TLS port and access key or password. The wizard accepts key/password authentication. Check that the selected instance supports it. Skip this row entirely for Standalone. |
 
 ## Prepare your own PostgreSQL database
 
-The Marketplace extension expects the schema to exist before the first pod starts. Have your database administrator check which case applies.
+Check DNS, routing, firewall rules and server certificate trust from AKS. The Marketplace extension expects the schema to exist before the first pod starts. Have your database administrator check which case applies.
 
 **Existing FeatBit database.** Back it up and verify the schema for the target release. The complete 6.1.3 and 6.1.4 schemas already match 6.1.5. For older databases, review the intervening migrations and apply only the missing ones in order. Never rerun the initial setup on an existing database.
 
