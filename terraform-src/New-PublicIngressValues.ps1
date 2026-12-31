@@ -3,15 +3,26 @@
 # defaults or paths from another controller onto the internet-facing listener.
 param(
     [Parameter(Mandatory)] [pscustomobject] $Environment,
-    [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Ingress
+    [Parameter(Mandatory, ParameterSetName = 'Routes')] [AllowEmptyCollection()] [object[]] $Ingress,
+    [Parameter(Mandatory, ParameterSetName = 'Preview')] [switch] $ListHosts
 )
 $ErrorActionPreference = 'Stop'
-$components = [ordered]@{ api = 'api'; eval = 'els' }
-switch ($Environment.ingress_mode) {
-    'public_api_els' {}
-    'public_all' { $components.ui = 'ui' }
-    default { throw 'Refusing to render routes for a private or unknown ingress mode.' }
+# Check the host allowlist both before confirmation and when building the Helm values.
+$components = switch -CaseSensitive ([string] $Environment.ingress_mode) {
+    'public_els'     { [ordered]@{ eval = 'els' } }
+    'public_api_els' { [ordered]@{ api = 'api'; eval = 'els' } }
+    'public_all'     { [ordered]@{ api = 'api'; eval = 'els'; ui = 'ui' } }
+    default { throw 'Public ingress requires an applied public_els, public_api_els or public_all Terraform configuration.' }
 }
+$keys = @(([pscustomobject] $Environment.public_hosts).PSObject.Properties.Name)
+$names = foreach ($key in $components.Keys) {
+    if ($keys.Count -ne $components.Count -or $key -cnotin $keys -or
+        [string]::IsNullOrWhiteSpace($Environment.public_hosts.$key)) {
+        throw 'Terraform public_hosts does not match the selected ingress mode.'
+    }
+    $Environment.public_hosts.$key
+}
+if ($ListHosts) { return $names }
 
 $routes = foreach ($key in $components.Keys) {
     $hostname = $Environment.public_hosts.$key

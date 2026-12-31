@@ -12,7 +12,12 @@ operator_ipv4           = "<your public IPv4 address>"
 
 # All three hosts have private routes. Public modes also require custom
 # hostnames, HTTPS certificates and a separate public Traefik controller.
-# Choose private (default), public_api_els (private UI), or public_all.
+# private (default)    All three hosts stay internal.
+# public_els           Publish only the Evaluation Server for external SDKs.
+# public_api_els       Publish the management API and Evaluation Server.
+# public_all           Publish all three hosts including the dashboard.
+# After applying any public mode change, rerun .\Prepare-Cluster.ps1 -PublishIngress.
+# DNS changes alone leave existing public routes accessible.
 ingress_mode = "private"
 
 # Replace these examples with your own hostnames before choosing a public mode.

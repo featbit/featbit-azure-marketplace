@@ -169,10 +169,12 @@ try {
     & $prepare -SkipDatabase -Confirm:$false
     Assert-True ($trace -notcontains 'public-helm') 'Private preparation published routes'
 
-    foreach ($mode in 'public_all','public_api_els') {
+    # Narrow the same public release twice. Each render must drop excluded routes.
+    foreach ($mode in 'public_all','public_api_els','public_els') {
         $trace.Clear()
         $target.ingress_mode = $mode
         if ($mode -eq 'public_api_els') { $target.public_hosts.Remove('ui') }
+        if ($mode -eq 'public_els') { $target.public_hosts.Remove('api') }
         & $prepare -PublishIngress -Confirm:$false
         Assert-True (($trace -contains 'public-helm') -and !($trace -match '^(helm|prompt|download|tf-bootstrap_password|create|exec)$')) 'Publish touched private ingress or SQL'
         $ann = $fixture.values.service.annotations
@@ -207,14 +209,25 @@ try {
                 $render -match 'type: LoadBalancer' -and $render -match '- port: 443' -and
                 $render -notmatch '- port: 80\b' -and $render.Contains('pip-traefik-test') -and
                 [regex]::Matches($render, '(?m)^kind: Ingress$').Count -eq $routes.Count -and
+                $render.Contains('els.example.com') -and $render.Contains('custom-els-tls') -and
+                $render.Contains('api.example.com') -eq ($mode -ne 'public_els') -and
                 $render.Contains('ui.example.com') -eq ($mode -eq 'public_all')) 'Rendered public listener leaked a route or was misconfigured'
         }
     }
 
-    $fixture.routes[0].spec.rules[0].host = 'ui.example.com'
+    $target.public_hosts.api = 'api.example.com'
+    Expect-Failure '*public_hosts*' -Publish
+    Assert-True (($trace -join ',') -eq 'tf-environment') 'Stale public API entry reached infrastructure in ELS-only mode'
+    $target.public_hosts.Remove('api')
+    $elsRule = $fixture.routes[1].spec.rules[0]
+    $elsRule.host = 'api.example.com'
     Expect-Failure '*Unexpected host*' -Publish
     Assert-True ($trace -notcontains 'public-helm') 'Host mismatch reached Helm'
-    $fixture.routes[0].spec.rules[0].host = 'api.example.com'
+    $elsRule.host = 'els.example.com'
+    $elsRule.http.paths[0].backend.service.name = 'featbit-api'
+    Expect-Failure '*Unexpected host*' -Publish
+    Assert-True ($trace -notcontains 'public-helm') 'An API backend on the ELS route reached Helm'
+    $elsRule.http.paths[0].backend.service.name = 'featbit-els'
     $fixture.secretType = 'Opaque'
     Expect-Failure '*kubernetes.io/tls*' -Publish
     Assert-True ($trace -notcontains 'public-helm') 'Invalid TLS type reached Helm'

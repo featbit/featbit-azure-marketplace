@@ -1,8 +1,12 @@
 locals {
   # Retain the three private routes and publish only explicitly selected hosts.
+  public_host_keys = {
+    public_els     = ["eval"]
+    public_api_els = ["api", "eval"]
+    public_all     = ["api", "eval", "ui"]
+  }
   public_hosts = {
-    for key, host in local.ingress_hosts : key => host
-    if var.ingress_mode == "public_all" || (var.ingress_mode == "public_api_els" && key != "ui")
+    for key in lookup(local.public_host_keys, var.ingress_mode, []) : key => local.ingress_hosts[key]
   }
 
   public_ingress = {
@@ -17,7 +21,7 @@ locals {
 # AKS configures the public load balancer through Traefik's Service. Its control
 # plane identity already has access to the node resource group.
 resource "azurerm_public_ip" "ingress" {
-  count               = var.ingress_mode == "private" ? 0 : 1
+  count               = length(local.public_hosts) > 0 ? 1 : 0
   name                = "pip-traefik-${local.name}"
   resource_group_name = azurerm_kubernetes_cluster.test.node_resource_group
   location            = azurerm_kubernetes_cluster.test.location

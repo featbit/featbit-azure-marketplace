@@ -41,6 +41,27 @@ run "zone_input_alone_does_nothing" {
   }
 }
 
+run "dns_only_skips_private_ui_and_api" {
+  command = plan
+  variables {
+    ingress_mode             = "public_els"
+    manage_azure_dns_records = true
+    ingress_hostnames = {
+      ui   = "ui.featbit.test"
+      api  = "api.featbit.test"
+      eval = "flags.eu.example.com"
+    }
+  }
+  assert {
+    condition = (
+      { for k, r in azurerm_dns_a_record.ingress : k => r.name } == { eval = "flags.eu" } &&
+      azurerm_dns_a_record.ingress["eval"].zone_name == "example.com" &&
+      length(azurerm_private_dns_a_record.ingress) == 3
+    )
+    error_message = "Azure DNS must publish only ELS when UI and API use private zones."
+  }
+}
+
 run "dns_only_skips_private_ui" {
   command = plan
   variables {
@@ -138,6 +159,22 @@ run "tls_before_publication" {
       }
     )
     error_message = "The FeatBit TLS Secrets must use the matching UI, API and ELS hostnames and the Azure ClusterIssuer."
+  }
+}
+
+run "public_els_with_private_ui_and_api_tls" {
+  command = plan
+  variables {
+    ingress_mode             = "public_els"
+    manage_azure_dns_records = true
+    enable_azure_dns_tls     = true
+  }
+  assert {
+    condition = (
+      { for k, r in azurerm_dns_a_record.ingress : k => r.name } == { eval = "flags.eu" } &&
+      toset([for c in output.azure_dns_tls.certificates : one(c.spec.dnsNames)]) == toset(values(var.ingress_hostnames))
+    )
+    error_message = "Private UI and API must receive TLS certificates without public A records."
   }
 }
 

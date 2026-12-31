@@ -51,12 +51,12 @@ variable "resource_group_name" {
 
 variable "ingress_mode" {
   type        = string
-  description = "Keep all routes private, publish API and ELS only, or publish all three hosts including the UI."
+  description = "Keep all routes private, publish only the Evaluation Server (ELS), publish API and ELS, or publish all three hosts."
   default     = "private"
   nullable    = false
   validation {
-    condition     = contains(["private", "public_api_els", "public_all"], var.ingress_mode)
-    error_message = "Set ingress_mode to private, public_api_els, or public_all."
+    condition     = contains(["private", "public_els", "public_api_els", "public_all"], var.ingress_mode)
+    error_message = "Set ingress_mode to private, public_els, public_api_els, or public_all."
   }
 }
 

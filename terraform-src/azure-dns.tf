@@ -33,7 +33,7 @@ variable "enable_azure_dns_tls" {
   nullable    = false
 }
 
-# DNS-01 needs authority for every certificate, including a private UI.
+# DNS-01 needs authority for every certificate, including private hosts.
 # A-record management alone needs authority only for public routes.
 data "azurerm_dns_zone" "public" {
   count               = var.manage_azure_dns_records || var.enable_azure_dns_tls ? 1 : 0
@@ -46,8 +46,8 @@ data "azurerm_dns_zone" "public" {
       error_message = "Set azure_dns_zone to an existing public Azure DNS zone in this subscription."
     }
     precondition {
-      condition     = !var.manage_azure_dns_records || var.ingress_mode != "private"
-      error_message = "Public DNS A records require public_api_els or public_all ingress."
+      condition     = !var.manage_azure_dns_records || length(local.public_hosts) > 0
+      error_message = "Public DNS A records require public_els, public_api_els or public_all ingress."
     }
     precondition {
       condition     = !var.enable_azure_dns_tls || !var.enable_cloudflare_tls

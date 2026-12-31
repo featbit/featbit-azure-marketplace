@@ -87,6 +87,40 @@ run "private_default" {
   }
 }
 
+run "public_els" {
+  command = plan
+  variables {
+    ingress_mode = "public_els"
+    ingress_hostnames = {
+      ui   = "ui.featbit.test"
+      api  = "api.featbit.test"
+      eval = "els.example.com"
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_public_ip.ingress) == 1 &&
+      output.environment.ingress_mode == "public_els" &&
+      output.environment.public_hosts == { eval = "els.example.com" } &&
+      output.public_ingress.public_hosts == output.environment.public_hosts &&
+      toset(keys(output.public_ingress.dns_a_records)) == toset(["els.example.com"]) &&
+      length(azurerm_dns_a_record.ingress) == 0
+    )
+    error_message = "ELS alone should be selected for publication, with no Azure DNS writes by default."
+  }
+  assert {
+    condition = (
+      output.marketplace.ingress_class == "nginx" &&
+      alltrue([for k, host in var.ingress_hostnames :
+        azurerm_private_dns_a_record.ingress[k].zone_name == host &&
+        one(azurerm_private_dns_a_record.ingress[k].records) == local.ingress_ip
+      ])
+    )
+    error_message = "Publishing ELS must preserve all three internal routes and private DNS records."
+  }
+}
+
 run "public_api_els" {
   command = plan
   variables {
@@ -156,6 +190,19 @@ run "reject_unknown_ingress_mode" {
 run "reject_missing_public_hostnames" {
   command = plan
   variables { ingress_mode = "public_api_els" }
+  expect_failures = [azurerm_public_ip.ingress]
+}
+
+run "reject_local_public_els" {
+  command = plan
+  variables {
+    ingress_mode = "public_els"
+    ingress_hostnames = {
+      ui   = "ui.example.com"
+      api  = "api.example.com"
+      eval = "els.featbit.test"
+    }
+  }
   expect_failures = [azurerm_public_ip.ingress]
 }
 

@@ -44,11 +44,11 @@ if ($ConfigureAzureTls) {
     $names = $solver.selector.dnsNames -join ', '
     $action = "Configure cert-manager and request public Let's Encrypt certificates for $names via Azure DNS"
 } elseif ($PublishIngress) {
-    if ($e.ingress_mode -notin 'public_api_els', 'public_all' -or
-        !$e.public_ip -or !$e.public_ip_name -or !$e.public_ip_resource_group) {
-        throw 'Public ingress requires an applied public_api_els or public_all Terraform configuration.'
+    if (!$e.public_ip -or !$e.public_ip_name -or !$e.public_ip_resource_group) {
+        throw 'Public ingress requires an applied Terraform configuration with a reserved public IP.'
     }
-    $hostsToPublish = $e.public_hosts.PSObject.Properties.Value -join ', '
+    $publicValues = Join-Path $PSScriptRoot 'New-PublicIngressValues.ps1'
+    $hostsToPublish = (& $publicValues -Environment $e -ListHosts) -join ', '
     $action = "Publish $hostsToPublish on the internet at $($e.public_ip):443 ($($e.ingress_mode))"
 } elseif (!$SkipDatabase) {
     $action += " and verify the FeatBit 6.1.5 scripts and initialize $($e.postgres_host)"
@@ -95,7 +95,7 @@ if ($PublishIngress) {
     if ($address -ne $e.public_ip) { throw 'Reserved public IP does not match Terraform state.' }
 
     $existing = kubectl @k -n featbit get ingress -o json | ConvertFrom-Json
-    $values = & (Join-Path $PSScriptRoot 'New-PublicIngressValues.ps1') -Environment $e -Ingress $existing.items
+    $values = & $publicValues -Environment $e -Ingress $existing.items
     foreach ($route in $values.extraObjects) {
         $secret = $route.spec.tls[0].secretName
         $type = kubectl @k -n featbit get secret $secret -o 'jsonpath={.type}'
@@ -103,7 +103,7 @@ if ($PublishIngress) {
     }
 
     # Keep the scoped permissions and selected routes in the same Helm release.
-    # Helm removes the UI route on a successful switch back to public_api_els.
+    # A successful upgrade removes any API or UI routes excluded by the new mode.
     $values.extraObjects += (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'traefik-public-rbac.yaml'))
     $values | ConvertTo-Json -Depth 16 -Compress |
         helm upgrade --install traefik-public traefik @helmOptions --namespace traefik-public --skip-crds --reset-values --values (Join-Path $PSScriptRoot 'traefik-public.yaml') --values -
@@ -131,6 +131,6 @@ if (!$SkipDatabase) {
 }
 Write-Host "Isolated kubeconfig: $kubeconfig"
 terraform $tf output marketplace
-if ($e.ingress_mode -in 'public_api_els', 'public_all') {
+if ($e.public_ip) {
     Write-Host 'After installing and securing FeatBit, run .\Prepare-Cluster.ps1 -PublishIngress to reconcile the public routes.'
 }

@@ -1,0 +1,31 @@
+# Install from Marketplace
+
+[Deployment guide](../README.md) · [Support](../README.md#get-support)
+
+Use the preview link for an authorized preview subscription. Once the offer is available to you, you can also open your AKS cluster in Azure Portal, go to **Settings → Extensions + applications → Add** and search for **FeatBit**. Choose **FeatBit Free** or **FeatBit Enterprise** and check the price before continuing.
+
+For a Terraform installation, run `terraform output environment` and `terraform output marketplace` from `terraform-src/`. For your own infrastructure, use the values from [your checklist](existing-infrastructure.md). Both paths use the same wizard.
+
+| Azure tab | What to enter |
+| --- | --- |
+| **Basics** | Select the subscription and resource group **containing AKS**. For Terraform, use `subscription_id` and `resource_group` from `environment`. Avoid the AKS node resource group. |
+| **Cluster** | Choose your AKS cluster (`cluster` in the Marketplace output). Keep the extension name `featbit` for the supplied scripts and examples. The namespace is `featbit`. |
+| **Hostnames and TLS** | Enter just the three lowercase DNS names, without scheme, path or port. Map UI → `ui_host`, API → `api_host`, Evaluation Server → `eval_host`. Enter your actual ingress class. The Terraform example uses `nginx` for **every** mode, including when a second controller will publish selected routes. |
+| **PostgreSQL** | Enter the server hostname, port (usually `5432`), database, application username and password. Use `VerifyFull` with a trusted certificate matching the hostname. For Terraform use the `postgres` values and the password saved during setup. **Replace the wizard's default username `featbit` with `featbitapp`** for this example. Keep the admin password out of the form. |
+| **Redis** | For PostgreSQL only select **Standalone (PostgreSQL only)**. The Redis fields disappear. Otherwise select **Standard (PostgreSQL + Redis)**, enter the Redis hostname, TLS port, access key or password and enable **Use TLS**. For the example use `redis.host`, `redis.port` (normally `10000`) and an access key from your Azure Managed Redis instance. |
+| **Scaling** | For each service choose a fixed pod count or autoscaling with a minimum, maximum and CPU and memory targets. Enter [per-pod requests and limits](scaling.md) in millicores and MiB. If your installer is still on 1.0.3, this tab is absent. Use the existing extension settings after installation. |
+| **Monitoring** | Leave **Enable OpenTelemetry** off unless an OTLP collector is reachable from AKS. If enabled, enter its real endpoint and matching protocol, typically gRPC on `4317` or HTTP/protobuf on `4318`. |
+| **Environment variables** | Leave all three grids empty for a normal install. Add only service-specific settings that the form does not already provide. Values appear in Kubernetes Deployments. Keep credentials and scaling keys out of these grids. |
+| **Review + create** | Check the plan, charges, target cluster, hostnames, PostgreSQL username, storage tier and sizing. Submit once. Wait for the extension to reach **Succeeded**, then [verify the installation](operations.md#verify-the-installation). |
+
+## Hostnames and TLS details
+
+- **Use HTTPS** for all normal installs. Enter the names of the Secrets in `featbit`. The defaults are `featbit-ui-tls`, `featbit-api-tls` and `featbit-els-tls`. Use HTTP only for the isolated [smoke test](operations.md#http-smoke-test-with-the-default-names).
+- **Public URLs (optional)** can stay blank even for public services. FeatBit builds the API and ELS URLs from the hostnames and HTTPS setting. Override them only if clients use different addresses, for example through a gateway. These fields do not create DNS records or open routes.
+- **Sign-in token signing** defaults to **HS256** and **Generate in the cluster**. For a managed key, create the Secret in `featbit` first and select **Use an existing Kubernetes Secret**. Use `jwt-key` for HS256 or `private.pem` and `public.pem` for RS256 or ES256. These keys are separate from TLS certificates.
+
+The AKS extension owns the FeatBit release outside Terraform state. Do not install a second copy with Helm. For a private installation, continue to [verification](operations.md#verify-the-installation). For mixed access, start with all three routes private and verify them before publishing.
+
+## Activate Enterprise
+
+Open **Workspace → License** after installation. Send the Workspace ID and Azure subscription ID privately to [contact@featbit.co](mailto:contact@featbit.co). Paste the returned license into that page. For SSO, then configure the identity provider in the workspace. Free needs no license key.
