@@ -2,12 +2,12 @@
 
 [Deployment guide](../README.md) · [Support](../README.md#get-support)
 
-Use Terraform to provision [dedicated Azure resources](architecture.md#what-you-get) for FeatBit in your subscription, including AKS, PostgreSQL, optional Redis and networking. Run the PowerShell script to prepare private ingress, the database and optional TLS certificates. Once the infrastructure is ready, [install FeatBit through Azure Marketplace](marketplace.md).
+Use Terraform to provision [dedicated Azure resources](architecture.md#what-you-get) for FeatBit in your subscription. The default stack creates AKS, networking, PostgreSQL and Redis. To reuse a database, start with [new AKS and existing PostgreSQL](aks-existing-postgresql.md) before your first plan. Redis is optional in either case. Once the infrastructure is ready, [install FeatBit through Azure Marketplace](marketplace.md).
 
 > [!IMPORTANT]
 > Use a new, disposable resource group. The example uses small, single-instance data services, demo data and local AKS credentials. Never run these scripts against a production database or shared cluster.
 
-Supply your own public domain and DNS zone if needed. The example creates no VPN or peering.
+Supply your own public domain and DNS zone if needed. The default network has no VPN or peering. For existing PostgreSQL, optional `postgres_peering` connects the two VNets in the same subscription and can link the existing private DNS zone to the AKS VNet.
 
 1. [Check the target](#1-check-the-target) and edit `terraform.tfvars`. Choose `enable_redis = false` for PostgreSQL only or `true` for Standard. Choose the [ingress mode](#choose-ingress-access) separately.
 2. [Review the plan and provision](#2-review-and-provision), then [prepare ingress and PostgreSQL](#3-prepare-ingress-and-the-database). Choose one certificate path for HTTPS.
@@ -24,11 +24,11 @@ Set-Location featbit-azure-marketplace/terraform-src
 
 ## 1. Check the target
 
-Use PowerShell 7.3+, Terraform 1.5+, Azure CLI, kubectl and Helm 3. Git is only needed to clone this repository or use a local FeatBit checkout. Use a fresh copy of this folder and a working directory on protected storage. Local Terraform state contains PostgreSQL credentials, cluster credentials and Redis keys. Keep state, plans, `.local/`, kubeconfigs and private values out of source control, support tickets and shared artifacts.
+Use PowerShell 7.3+, Terraform 1.5+, Azure CLI, kubectl and Helm 3. Git is only needed to clone this repository or use a local FeatBit checkout. Use a fresh copy of this folder and a working directory on protected storage. Local Terraform state contains cluster credentials and secrets for data services it creates. Keep state, plans, `.local/`, kubeconfigs and private values out of source control, support tickets and shared artifacts.
 
 * Select an active subscription where you can create resource groups, networks, managed identities, AKS and the data services. For Preview, use a subscription on the publisher's preview list. Verify quota for the selected node size and regional availability of the services.
 * The applying identity needs permission to assign Network Contributor on the **new AKS subnet** to the cluster identity. The setup operator needs AKS credentials and permission to install cluster-wide ingress resources and create temporary pods and namespaces. The Marketplace installer needs permission to acquire the offer and create a cluster extension.
-* Have the subscription administrator check registration of `Microsoft.Compute`, `Microsoft.Network`, `Microsoft.ManagedIdentity`, `Microsoft.ContainerService`, `Microsoft.KubernetesConfiguration`, `Microsoft.DBforPostgreSQL` and, for Redis, `Microsoft.Cache`. The provider does not auto-register providers.
+* Have the subscription administrator check registration of `Microsoft.Compute`, `Microsoft.Network`, `Microsoft.ManagedIdentity`, `Microsoft.ContainerService` and `Microsoft.KubernetesConfiguration`. For a new PostgreSQL server, include `Microsoft.DBforPostgreSQL`. For Redis, include `Microsoft.Cache`. The provider does not auto-register providers.
 * Keep this environment separate from any other setup scripts. Do not mix Terraform ownership with an existing group. Use a suffix such as `rg-featbit-marketplace-test-a` if needed.
 
 Run from the directory containing `versions.tf`. Verify the intended account, tenant, subscription and group before proceeding.
@@ -43,6 +43,8 @@ if (!(Test-Path -LiteralPath terraform.tfvars)) { Copy-Item -LiteralPath terrafo
 ```
 
 The group check should return `false`. Edit `terraform.tfvars` to match the verified IDs and unused group name. Leave `enable_redis = true` to exercise Standard or choose `false` for Standalone. Changing it to false after provisioning removes the cache and its data.
+
+Choose who manages PostgreSQL before creating the stack. Leave `existing_postgres` unset for a new server, or [supply your existing server and application login](aks-existing-postgresql.md) without a password. Terraform blocks switching between these modes in place. Use a new state and resource group to change modes.
 
 ### AKS API access
 
@@ -67,7 +69,7 @@ With `public_els` or `public_api_els`, dashboard users need private network acce
 
 ### Optional sizing
 
-These inputs size the infrastructure. See [Scale FeatBit](scaling.md) for pod counts, CPU, memory and autoscaling.
+These inputs size the infrastructure Terraform creates. PostgreSQL sizing settings have no effect when you supply `existing_postgres`. See [Scale FeatBit](scaling.md) for pod counts, CPU, memory and autoscaling.
 
 Before provisioning, uncomment only the sizes you want to change in `terraform.tfvars`. The [example](../terraform-src/terraform.tfvars.example) shows the defaults from [variables.tf](../terraform-src/variables.tf). Use at least two [AKS system pool nodes](https://learn.microsoft.com/azure/aks/use-system-pools) with at least 4 vCPUs and 4 GiB RAM each. B-series VMs are unsupported. Allow enough spare capacity for FeatBit after system workloads. Leave `aks_os_disk_size_gb` unset for automatic sizing. PostgreSQL storage is in MiB, so use `65536` for 64 GiB. If you enable Redis, choose a SKU that supports [`NoCluster`](https://learn.microsoft.com/azure/redis/architecture) with high availability disabled. Review the plan carefully before resizing existing resources, as some changes require replacement.
 
@@ -95,11 +97,11 @@ For a public mode, review `terraform output public_ingress`. Terraform reserves 
 ## 3. Prepare ingress and the database
 
 > [!IMPORTANT]
-> `Prepare-Cluster.ps1` now initializes PostgreSQL by default. For an existing database or an ingress refresh, use `.\Prepare-Cluster.ps1 -SkipDatabase`. This skips SQL downloads, password prompts and database access.
+> With `existing_postgres`, check that `terraform output environment` shows `postgres_managed = false`. Run the same preparation commands below. The script automatically skips SQL downloads, database access and password prompts. [Verify your schema and application login](existing-infrastructure.md#prepare-your-own-postgresql-database) separately before installing. For an ingress refresh on a stack that created PostgreSQL, use `.\Prepare-Cluster.ps1 -SkipDatabase`.
 
 To override the private ingress controller's single-pod default, [configure Traefik replicas and resources](#configure-traefik-replicas-and-resources) before running the script.
 
-On a **fresh** server, run these commands from `terraform-src/`. Save a random password of at least 24 alphanumeric characters for `featbitapp` in a password manager. You will need it during Marketplace installation.
+For a **new Terraform-managed server**, save a random password of at least 24 alphanumeric characters for `featbitapp` in a password manager. You will need it during Marketplace installation. Run these commands from `terraform-src/` for either mode.
 
 ```powershell
 .\Prepare-Cluster.ps1 -WhatIf
@@ -108,7 +110,11 @@ On a **fresh** server, run these commands from `terraform-src/`. Save a random p
 
 Check the cluster ID and PostgreSQL host before confirming. `-WhatIf` reads the Terraform target and shows the intended action. It skips downloads, password prompts and cluster changes.
 
-The script installs Traefik 43.0.0 using a dedicated kubeconfig, verifies the private ingress IP and prompts for the new application password. It downloads the [12 SQL scripts for FeatBit 6.1.5](https://github.com/featbit/featbit/tree/d2c8fc559268122c71611137a357f3465beac548/infra/postgresql/docker-entrypoint-initdb.d) from `raw.githubusercontent.com` on your workstation. It checks every file against the [pinned SHA-256 digests](../terraform-src/Get-FeatBitSchema.ps1) before running any SQL. The scripts stay in memory, so a failed run leaves no downloaded SQL files.
+The script installs Traefik 43.0.0 using a dedicated kubeconfig and verifies the private ingress IP. With existing PostgreSQL, continue to [verify ingress and Redis](#verify-ingress-and-redis).
+
+**Database initialization on a new Terraform-managed server**
+
+The script prompts for the new application password. It downloads the [12 SQL scripts for FeatBit 6.1.5](https://github.com/featbit/featbit/tree/d2c8fc559268122c71611137a357f3465beac548/infra/postgresql/docker-entrypoint-initdb.d) from `raw.githubusercontent.com` on your workstation. It checks every file against the [pinned SHA-256 digests](../terraform-src/Get-FeatBitSchema.ps1) before running any SQL. The scripts stay in memory, so a failed run leaves no downloaded SQL files.
 
 A temporary client pod connects over verified TLS. It checks for an existing `featbit` database or `featbitapp` role and refuses to overwrite either. It runs the scripts in version order, creates the application role and tests its login. **Let the first script create the database.** The helper requests deletion of the temporary namespace on exit. Inspect any partial setup before retrying.
 
@@ -195,4 +201,4 @@ helm uninstall traefik --kubeconfig $cfg --kube-context $e.cluster_name --namesp
 terraform plan -destroy '-out=cleanup.tfplan'
 ```
 
-Check every deletion, including the database and cache. After checking that only the disposable stack is targeted, run `terraform apply cleanup.tfplan`. Confirm the dedicated FeatBit resource group and the AKS node resource group are gone. Securely dispose of the local state, backups, plans and credentials after verification. Never run a separate group-deletion script on this stack.
+Check every deletion, including any database and cache created by this stack. With `existing_postgres`, the existing server, VNet and DNS zone must remain intact. If configured, expect both VNet peerings and any private DNS link created by this stack to be removed. After checking that only the disposable stack is targeted, run `terraform apply cleanup.tfplan`. Confirm the dedicated FeatBit resource group and the AKS node resource group are gone. Securely dispose of the local state, backups, plans and credentials after verification. Never run a separate group-deletion script on this stack.

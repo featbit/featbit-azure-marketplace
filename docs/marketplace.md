@@ -2,6 +2,12 @@
 
 [Deployment guide](../README.md) · [Support](../README.md#get-support)
 
+**Before you select a cluster**
+
+- **Already have PostgreSQL, but not AKS?** [Provision AKS and networking with your existing PostgreSQL](aks-existing-postgresql.md).
+- **Already have PostgreSQL and AKS?** [Deploy with PostgreSQL only](postgresql-only.md) or [deploy with PostgreSQL and Redis](postgresql-and-redis.md).
+- **Starting from scratch?** [Provision dedicated Azure infrastructure with Terraform](terraform.md).
+
 Use the preview link for an authorized preview subscription. Once the offer is available to you, you can also open your AKS cluster in Azure Portal, go to **Settings → Extensions + applications → Add** and search for **FeatBit**. Choose **FeatBit Free** or **FeatBit Enterprise** and check the price before continuing.
 
 For a Terraform installation, run `terraform output environment` and `terraform output marketplace` from `terraform-src/`. For your own infrastructure, use the values from [your checklist](existing-infrastructure.md). Both paths use the same wizard.
@@ -11,7 +17,7 @@ For a Terraform installation, run `terraform output environment` and `terraform 
 | **Basics** | Select the subscription and resource group **containing AKS**. For Terraform, use `subscription_id` and `resource_group` from `environment`. Avoid the AKS node resource group. |
 | **Cluster** | Choose your AKS cluster (`cluster` in the Marketplace output). Keep the extension name `featbit` for the supplied scripts and examples. The namespace is `featbit`. |
 | **Hostnames and TLS** | Enter just the three lowercase DNS names, without scheme, path or port. Map UI → `ui_host`, API → `api_host`, Evaluation Server → `eval_host`. Enter your actual ingress class. The Terraform example uses `nginx` for **every** mode, including when a second controller will publish selected routes. |
-| **PostgreSQL** | Enter the server hostname, port (usually `5432`), database, application username and password. Use `VerifyFull` with a trusted certificate matching the hostname. For Terraform use the `postgres` values and the password saved during setup. **Replace the wizard's default username `featbit` with `featbitapp`** for this example. Keep the admin password out of the form. |
+| **PostgreSQL** | Enter the hostname, port, database and application username from `terraform output marketplace` → `postgres` or your database administrator. Use `VerifyFull` with a trusted certificate matching the hostname. For a new Terraform-managed server, use **`featbitapp`** and the password saved during setup. For [existing PostgreSQL](existing-infrastructure.md#prepare-your-own-postgresql-database), use your own application login and its password. Keep the admin password out of the form. |
 | **Redis** | For PostgreSQL only select **Standalone (PostgreSQL only)**. The Redis fields disappear. Otherwise select **Standard (PostgreSQL + Redis)**, enter the Redis hostname, TLS port, access key or password and enable **Use TLS**. For the example use `redis.host`, `redis.port` (normally `10000`) and an access key from your Azure Managed Redis instance. |
 | **Scaling** | For each service choose a fixed pod count or autoscaling with a minimum, maximum and CPU and memory targets. Enter [per-pod requests and limits](scaling.md) in millicores and MiB. If your installer is still on 1.0.3, this tab is absent. Use the existing extension settings after installation. |
 | **Monitoring** | Leave **Enable OpenTelemetry** off unless an OTLP collector is reachable from AKS. If enabled, enter its real endpoint and matching protocol, typically gRPC on `4317` or HTTP/protobuf on `4318`. |

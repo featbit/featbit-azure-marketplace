@@ -2,7 +2,7 @@
 
 [Deployment guide](../README.md) · [Support](../README.md#get-support)
 
-Use your existing resources directly. Skip the Terraform and bootstrap scripts. Choose the guide that matches how you want to run FeatBit.
+If you have PostgreSQL and need a new cluster, follow [Create AKS with existing PostgreSQL](aks-existing-postgresql.md). If you already have both AKS and PostgreSQL, skip the Terraform and bootstrap scripts and choose your setup below.
 
 - [PostgreSQL only](postgresql-only.md) covers the schema, application login and switching the installer to Standalone.
 - [PostgreSQL and Redis](postgresql-and-redis.md) covers Redis connectivity, authentication and the Standard connection fields.
@@ -19,12 +19,12 @@ Use your existing resources directly. Skip the Terraform and bootstrap scripts. 
 
 Check DNS, routing, firewall rules and server certificate trust from AKS. The Marketplace extension expects the schema to exist before the first pod starts. Have your database administrator check which case applies.
 
-**Existing FeatBit database.** Back it up and verify the schema for the target release. The complete 6.1.3 and 6.1.4 schemas already match 6.1.5. For older databases, review the intervening migrations and apply only the missing ones in order. Never rerun the initial setup on an existing database.
+**Existing FeatBit database.** Back it up and verify the schema for the target release. The complete 6.1.3, 6.1.4 and 6.1.5 schemas already match 6.1.6. For older databases, review the intervening migrations and apply only the missing ones in order. Never rerun the initial setup on an existing database.
 
 **New database on an existing server**
 
 1. Check that the name `featbit` is available. On Azure Database for PostgreSQL Flexible Server, add `PG_TRGM` to the [extension allowlist](https://learn.microsoft.com/azure/postgresql/extensions/how-to-allow-extensions) while preserving existing entries.
-2. Review the [6.1.5 SQL files](https://github.com/featbit/featbit/tree/6.1.5/infra/postgresql/docker-entrypoint-initdb.d), including seed data. Use `psql` with an authorized setup account, starting in `postgres`. The first file, `v0.0.0.sql`, creates and connects to `featbit`.
+2. Review the [6.1.6 SQL files](https://github.com/featbit/featbit/tree/6.1.6/infra/postgresql/docker-entrypoint-initdb.d), including seed data. Use `psql` with an authorized setup account, starting in `postgres`. The first file, `v0.0.0.sql`, creates and connects to `featbit`.
 3. Run the remaining files in [version order](../terraform-src/Get-FeatBitSchema.ps1) through `v6.1.0.sql` in the same session, with `featbit` selected. There are 12 scripts in total. Stop on any error.
 
 **Application permissions.** Use a separate application login for either case. The [example grants](../terraform-src/Initialize-Database.ps1) include database `CONNECT`, schema `USAGE`, table `SELECT`, `INSERT`, `UPDATE`, `DELETE` and sequence `USAGE`, `SELECT` in the dedicated FeatBit database. Test the login against the FeatBit tables from the cluster network. Enter **that login and password** on the PostgreSQL tab.

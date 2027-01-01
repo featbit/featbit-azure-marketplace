@@ -5,6 +5,25 @@ resource_group_name = "rg-featbit-marketplace-test"
 location            = "westus3"
 enable_redis        = true
 
+# Already have PostgreSQL? Use a new state and a fresh resource group.
+# See ../docs/aks-existing-postgresql.md. Omit this block to create PostgreSQL.
+# Set enable_redis above to false for PostgreSQL only. Never put passwords here.
+# existing_postgres = {
+#   host     = "my-server.postgres.database.azure.com"
+#   username = "featbitapp"
+#   database = "featbit" # optional
+#   port     = 5432      # optional
+# }
+
+# Optional for existing_postgres only. Peers both VNets in this subscription.
+# Omit the DNS fields for custom DNS. The zone resource group defaults to the VNet's.
+# postgres_peering = {
+#   vnet_name                            = "vnet-data"
+#   resource_group_name                  = "rg-data"
+#   private_dns_zone_name                = "private.postgres.database.azure.com"
+#   private_dns_zone_resource_group_name = "rg-dns"
+# }
+
 # Set operator_ipv4 to your public IPv4 address. For a temporary test on a changing IP,
 # set restrict_aks_api_access to false and omit operator_ipv4. Any IP can then reach the AKS API.
 restrict_aks_api_access = true

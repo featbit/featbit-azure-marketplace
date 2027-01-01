@@ -9,6 +9,9 @@ mock_provider "azurerm" {
 mock_provider "random" {}
 
 variables {
+  existing_postgres        = null
+  postgres_peering         = null
+  enable_redis             = true
   tenant_id                = "11111111-2222-3333-4444-555555555555"
   subscription_id          = "66666666-7777-8888-9999-000000000000"
   restrict_aks_api_access  = true

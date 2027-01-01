@@ -135,9 +135,22 @@ try {
     Assert-True (($trace -contains 'helm') -and !($trace -match 'prompt|download|bootstrap_password|create|exec')) 'Ingress-only mode touched the database'
     Expect-Failure '*Could not download*v0.0.0.sql*'
     Assert-True (!($trace -match 'create|exec')) 'Network failure reached PostgreSQL'
+    # Older state has no postgres_managed flag. New state must explicitly distinguish
+    # a server created by this stack from one supplied by the customer.
+    $target.postgres_managed = $true
     $fixture.mode = 'corrupt'
     Expect-Failure '*SHA-256 mismatch*v0.0.0.sql*'
     Assert-True (!($trace -match 'create|exec')) 'Invalid SQL reached PostgreSQL'
+    $target.postgres_managed = 'false'
+    Expect-Failure '*postgres_managed*'
+    Assert-True (($trace -join ',') -eq 'tf-environment') 'Malformed database ownership reached infrastructure'
+    $target.postgres_managed = $false
+    foreach ($options in @{}, @{ SkipDatabase = $true }, @{ FeatBitRepo = (Join-Path $work 'missing-repo') }) {
+        $trace.Clear()
+        & $prepare @options -Confirm:$false
+        Assert-True (($trace -contains 'helm') -and ($trace -contains 'tf-marketplace')) 'Existing PostgreSQL skipped private ingress or Marketplace output'
+        Assert-True (!($trace -match 'prompt|download|bootstrap_password|create|exec')) 'Existing PostgreSQL triggered database bootstrap'
+    }
 
     # Old and private states must never publish. Public setup is separate from SQL and private ingress.
     Expect-Failure '*requires an applied*' -Publish
@@ -239,6 +252,7 @@ try {
     Assert-True ($trace -notcontains 'public-helm') 'Public IP mismatch reached Helm'
 
     if ($Online) {
+        $target.postgres_managed = $true
         $fixture.mode = 'success'
         $trace.Clear()
         & $prepare -Confirm:$false

@@ -100,16 +100,35 @@ variable "aks_os_disk_size_gb" {
   default     = null
 }
 
+variable "existing_postgres" {
+  description = "For a new stack, reuse a customer-managed PostgreSQL server. Supply host and application username, optionally port and database. Omit to create a private Flexible Server. Never include a password."
+  type        = map(string)
+  default     = null
+
+  # A map lets us reject password fields and typos instead of silently discarding them.
+  validation {
+    condition = var.existing_postgres == null ? true : (
+      length(setsubtract(keys(var.existing_postgres), ["host", "username", "database", "port"])) == 0 &&
+      can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.existing_postgres.host)) &&
+      try(length(var.existing_postgres.host) <= 253, false) &&
+      can(regex("^[A-Za-z_][A-Za-z0-9_@.$-]{0,127}$", var.existing_postgres.username)) &&
+      can(regex("^[A-Za-z_][A-Za-z0-9_$-]{0,62}$", lookup(var.existing_postgres, "database", "featbit"))) &&
+      can(regex("^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$", lookup(var.existing_postgres, "port", "5432")))
+    )
+    error_message = "Use only a lowercase host without scheme or port, username, optional database (default featbit) and integer port (1–65535, default 5432). Enter the password only in Marketplace."
+  }
+}
+
 variable "postgres_sku_name" {
   type        = string
-  description = "Azure Database for PostgreSQL Flexible Server compute SKU."
+  description = "Azure Database for PostgreSQL Flexible Server compute SKU. Ignored for existing_postgres."
   default     = "B_Standard_B1ms"
   nullable    = false
 }
 
 variable "postgres_storage_mb" {
   type        = number
-  description = "PostgreSQL Flexible Server storage in MiB (32768 is 32 GiB)."
+  description = "PostgreSQL Flexible Server storage in MiB (32768 is 32 GiB). Ignored for existing_postgres."
   default     = 32768
   nullable    = false
 }

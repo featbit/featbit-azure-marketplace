@@ -10,7 +10,7 @@
 
 **Existing infrastructure.** Use your own hostnames, addresses and kubeconfig. If you have no public routes, verify the names are unreachable from the internet. For selective public access, test allowed and blocked hosts as in the [ELS example](existing-infrastructure.md#publish-only-the-evaluation-server). Skip the Terraform commands and teardown.
 
-**Terraform environment.** Run commands in `terraform-src/` with [the dedicated kubeconfig arguments `$k`](terraform.md#verify-ingress-and-redis). Private DNS resolves inside the VNet. The example creates no VPN or peering. For an end-to-end ingress test, use a client with private routing and DNS resolution to `10.82.0.240`. For HTTPS, the portal defaults to `featbit-ui-tls`, `featbit-api-tls` and `featbit-els-tls`. Use a trusted internal CA for the test names or adapt the DNS names and certificates to your domain.
+**Terraform environment.** Run commands in `terraform-src/` with [the dedicated kubeconfig arguments `$k`](terraform.md#verify-ingress-and-redis). Private DNS resolves inside the VNet. Even with [PostgreSQL peering](aks-existing-postgresql.md), check client access separately. For an end-to-end ingress test, use a client with private routing and DNS resolution to `10.82.0.240`. For HTTPS, the portal defaults to `featbit-ui-tls`, `featbit-api-tls` and `featbit-els-tls`. Use a trusted internal CA for the test names or adapt the DNS names and certificates to your domain.
 
 ## HTTPS and secure WebSockets
 

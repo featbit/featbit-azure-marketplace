@@ -7,7 +7,9 @@ output "environment" {
     cluster_name          = azurerm_kubernetes_cluster.test.name
     cluster_id            = azurerm_kubernetes_cluster.test.id
     ingress_ip            = local.ingress_ip
-    postgres_host         = azurerm_postgresql_flexible_server.test.fqdn
+    vnet_id               = azurerm_virtual_network.test.id
+    postgres_managed      = local.postgres_managed
+    postgres_host         = local.postgres.host
     redis_name            = var.enable_redis ? azurerm_managed_redis.test[0].name : null
     azure_dns_tls_enabled = var.enable_azure_dns_tls
   }, local.public_ingress)
@@ -28,7 +30,7 @@ output "marketplace" {
     ui_host       = local.ingress_hosts.ui
     api_host      = local.ingress_hosts.api
     eval_host     = local.ingress_hosts.eval
-    postgres      = { host = azurerm_postgresql_flexible_server.test.fqdn, port = 5432, database = "featbit", username = "featbitapp", ssl = "VerifyFull" }
+    postgres      = local.postgres
     tier          = var.enable_redis ? "Standard" : "Standalone"
     redis = var.enable_redis ? {
       host = azurerm_managed_redis.test[0].hostname
@@ -40,6 +42,6 @@ output "marketplace" {
 
 output "bootstrap_password" {
   description = "Private input for Initialize-Database.ps1 only. Never enter this admin password in Marketplace."
-  value       = random_password.admin.result
+  value       = one(random_password.admin[*].result)
   sensitive   = true
 }

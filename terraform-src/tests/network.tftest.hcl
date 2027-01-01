@@ -3,6 +3,10 @@ mock_provider "azurerm" {}
 mock_provider "random" {}
 
 variables {
+  existing_postgres        = null
+  postgres_peering         = null
+  enable_redis             = true
+  resource_group_name      = "rg-featbit-marketplace-test"
   tenant_id                = "11111111-2222-3333-4444-555555555555"
   subscription_id          = "66666666-7777-8888-9999-000000000000"
   restrict_aks_api_access  = null # Exercise the secure default even with a local opt-out.
@@ -22,8 +26,8 @@ run "standard" {
     condition = (
       azurerm_kubernetes_cluster.test.default_node_pool[0].node_count == 2 &&
       azurerm_kubernetes_cluster.test.default_node_pool[0].vm_size == "Standard_D4s_v5" &&
-      azurerm_postgresql_flexible_server.test.sku_name == "B_Standard_B1ms" &&
-      azurerm_postgresql_flexible_server.test.storage_mb == 32768 &&
+      azurerm_postgresql_flexible_server.test[0].sku_name == "B_Standard_B1ms" &&
+      azurerm_postgresql_flexible_server.test[0].storage_mb == 32768 &&
       azurerm_managed_redis.test[0].sku_name == "Balanced_B0"
     )
     error_message = "Omitting sizing overrides must preserve the test environment defaults."
@@ -32,9 +36,13 @@ run "standard" {
   assert {
     condition = (
       azurerm_resource_group.test.name == "rg-featbit-marketplace-test" &&
+      output.environment.postgres_managed &&
+      length(random_password.admin) == 1 &&
+      output.marketplace.postgres.username == "featbitapp" &&
+      output.marketplace.postgres.port == 5432 &&
       one(azurerm_kubernetes_cluster.test.api_server_access_profile[0].authorized_ip_ranges) == "192.0.2.14/32" &&
-      !azurerm_postgresql_flexible_server.test.public_network_access_enabled &&
-      azurerm_postgresql_flexible_server_configuration.extensions.value == "PG_TRGM" &&
+      !azurerm_postgresql_flexible_server.test[0].public_network_access_enabled &&
+      azurerm_postgresql_flexible_server_configuration.extensions[0].value == "PG_TRGM" &&
       azurerm_private_dns_zone.zone["pg"].name == "private.postgres.database.azure.com" &&
       length(azurerm_private_dns_zone_virtual_network_link.link) == 3
     )
@@ -151,7 +159,7 @@ run "public_api_els" {
       length(azurerm_private_dns_a_record.ingress) == 3 &&
       alltrue([for r in azurerm_private_dns_a_record.ingress : one(r.records) == local.ingress_ip]) &&
       one(azurerm_kubernetes_cluster.test.api_server_access_profile[0].authorized_ip_ranges) == "192.0.2.14/32" &&
-      !azurerm_postgresql_flexible_server.test.public_network_access_enabled &&
+      !azurerm_postgresql_flexible_server.test[0].public_network_access_enabled &&
       azurerm_managed_redis.test[0].public_network_access == "Disabled"
     )
     error_message = "Public ingress must preserve all private routes and the AKS, PostgreSQL and Redis restrictions."
@@ -234,7 +242,7 @@ run "unrestricted_aks_api" {
   assert {
     condition = (
       length(azurerm_kubernetes_cluster.test.api_server_access_profile) == 0 &&
-      !azurerm_postgresql_flexible_server.test.public_network_access_enabled &&
+      !azurerm_postgresql_flexible_server.test[0].public_network_access_enabled &&
       azurerm_managed_redis.test[0].public_network_access == "Disabled" &&
       yamldecode(file("traefik.yaml")).service.annotations["service.beta.kubernetes.io/azure-load-balancer-internal"] == "true"
     )
@@ -312,8 +320,8 @@ run "custom_sizes" {
       azurerm_kubernetes_cluster.test.default_node_pool[0].node_count == 3 &&
       azurerm_kubernetes_cluster.test.default_node_pool[0].vm_size == "Standard_D8s_v5" &&
       azurerm_kubernetes_cluster.test.default_node_pool[0].os_disk_size_gb == 256 &&
-      azurerm_postgresql_flexible_server.test.sku_name == "B_Standard_B2s" &&
-      azurerm_postgresql_flexible_server.test.storage_mb == 65536 &&
+      azurerm_postgresql_flexible_server.test[0].sku_name == "B_Standard_B2s" &&
+      azurerm_postgresql_flexible_server.test[0].storage_mb == 65536 &&
       azurerm_managed_redis.test[0].sku_name == "Balanced_B1"
     )
     error_message = "Sizing overrides must reach the AKS pool, PostgreSQL and Redis."
@@ -344,4 +352,24 @@ run "reject_unsafe_inputs" {
     aks_node_count      = 0
   }
   expect_failures = [var.resource_group_name, var.operator_ipv4, var.aks_node_count]
+}
+
+# Seed only the suffix in mock state to verify the ownership guard.
+run "seed_managed" {
+  command = apply
+  plan_options {
+    target = [random_id.suffix]
+  }
+  assert {
+    condition     = random_id.suffix.keepers == null
+    error_message = "Managed PostgreSQL must preserve the original unmarked suffix."
+  }
+}
+
+run "reject_switch_to_existing" {
+  command = plan
+  variables {
+    existing_postgres = { host = "db.example.org", username = "featbitapp" }
+  }
+  expect_failures = [random_id.suffix]
 }

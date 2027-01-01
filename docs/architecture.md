@@ -59,13 +59,15 @@ For [public ingress](terraform.md#choose-ingress-access), internet clients conne
 | Component | Test settings |
 | --- | --- |
 | Resource groups | Terraform creates `rg-featbit-marketplace-test` in West US 3 by default. AKS creates and manages `<resource_group_name>-nodes-<random suffix>` for nodes, disks and load balancers. Leave both groups for the deployment to create. |
-| Network | Isolated VNet `10.82.0.0/16`, no peering. Dedicated AKS and PostgreSQL subnets, plus a private endpoint subnet when Redis is enabled. Pod and service ranges are `10.83.0.0/16` and `10.84.0.0/16`. |
+| Network | VNet `10.82.0.0/16` with an AKS subnet, a PostgreSQL subnet for a new server and a private endpoint subnet when Redis is enabled. Pod and service ranges are `10.83.0.0/16` and `10.84.0.0/16`. Peering is off by default. |
 | AKS | Two Linux amd64 `Standard_D4s_v5` nodes with Azure CNI Overlay. Default FeatBit pods request at least 3.5 vCPU and 6.5 GiB RAM. [Check capacity at peak](scaling.md#check-node-capacity-and-verify-changes). By default, the public Kubernetes API is restricted to the operator's IPv4 /32 and AKS-managed addresses. Nodes have outbound access for images and extensions. |
 | Ingress | [Internal load balancer](https://learn.microsoft.com/azure/aks/internal-lb) at `10.82.0.240`, Traefik's ingress-nginx provider, class `nginx`. Private DNS records for UI, API and Evaluation Server. |
 | Optional Azure DNS and TLS | [Manage A records and certificates](dns-and-tls.md#azure-dns-and-tls-options) using an existing public zone. cert-manager uses AKS Workload Identity to renew certificates for all three hostnames. |
 | Optional public ingress | One [static Standard IPv4 address](https://learn.microsoft.com/azure/aks/static-ip) in the AKS node resource group, a public load balancer frontend and a dedicated Traefik release. Budget for the IP, load balancing, traffic and additional pod capacity. |
-| PostgreSQL | [Flexible Server with VNet integration](https://learn.microsoft.com/azure/postgresql/network/concepts-networking-private), version 17, B1ms, 32 GiB. Public access disabled, private DNS, TLS and `PG_TRGM` allowed. |
+| PostgreSQL | By default, Terraform creates a [Flexible Server with VNet integration](https://learn.microsoft.com/azure/postgresql/network/concepts-networking-private), version 17, B1ms, 32 GiB. Public access disabled, private DNS, TLS and `PG_TRGM` allowed. With [existing PostgreSQL](aks-existing-postgresql.md), you manage the server, schema and application login. |
 | Optional cache | [Azure Managed Redis with Private Link](https://learn.microsoft.com/azure/redis/private-link), Balanced B0, TLS, access keys, NoCluster, public access disabled, no high availability. |
+
+For an existing PostgreSQL server, both the API and ELS need network access and DNS resolution from AKS. Optional `postgres_peering` creates a peering in each direction between VNets in the same subscription and can link an existing private DNS zone to the AKS VNet.
 
 **Costs start when you create resources.** For a first test, choose **Free**. Enterprise can incur software charges even during Preview.
 

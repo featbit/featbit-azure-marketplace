@@ -20,13 +20,25 @@ locals {
   app_zones = var.ingress_hostnames == null ? tomap({ app = "featbit.test" }) : tomap(local.ingress_hosts)
   dns_zones = merge(
     local.app_zones,
-    { pg = "private.postgres.database.azure.com" },
+    local.postgres_managed ? { pg = "private.postgres.database.azure.com" } : {},
     var.enable_redis ? { redis = "privatelink.redis.azure.net" } : {}
   )
 }
 
 resource "random_id" "suffix" {
   byte_length = 5
+
+  # This ID exists in every stack. Older stacks have no keepers and own their
+  # database. Preserve the original choice without rotating any resource names.
+  keepers = local.postgres_managed ? null : { postgres_mode = "external" }
+
+  lifecycle {
+    ignore_changes = [keepers]
+    postcondition {
+      condition     = try(self.keepers.postgres_mode, "managed") == (local.postgres_managed ? "managed" : "external")
+      error_message = "Changing PostgreSQL ownership in place could delete the managed database. Use a fresh Terraform state and resource group for a different mode."
+    }
+  }
 }
 
 resource "azurerm_resource_group" "test" {

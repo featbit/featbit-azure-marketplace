@@ -1,7 +1,8 @@
 #requires -Version 7.3
 <#
 .SYNOPSIS
-Prepares private ingress and initializes a fresh PostgreSQL server by default.
+Prepares private ingress and initializes only a new Terraform-managed PostgreSQL server.
+Database setup is always skipped for customer-supplied PostgreSQL.
 Run -PublishIngress separately after installing FeatBit through Marketplace.
 .PARAMETER SkipDatabase
 Refresh only the cluster credentials and ingress. Use this on an already initialized server.
@@ -31,6 +32,11 @@ if ($e.resource_group -notmatch '^rg-featbit-marketplace-test(-[a-z0-9]{1,12})?$
     $e.cluster_id -ne "/subscriptions/$($e.subscription_id)/resourceGroups/$($e.resource_group)/providers/Microsoft.ContainerService/managedClusters/$($e.cluster_name)") {
     throw 'Expected the disposable cluster ID from this example. Check the Terraform directory and workspace.'
 }
+# Older Terraform states always provisioned PostgreSQL. Never coerce a string such as "false" to true.
+$managedPostgres = $e.postgres_managed
+if (!$e.PSObject.Properties['postgres_managed']) { $managedPostgres = $true }
+if ($managedPostgres -isnot [bool]) { throw 'Expected a boolean postgres_managed in the Terraform environment output.' }
+$initializeDatabase = $managedPostgres -and !$SkipDatabase
 $localDir = Join-Path $PSScriptRoot '.local'
 $kubeconfig = Join-Path $localDir "$($e.cluster_name).yaml"
 $action = 'Get isolated credentials and install the internal Traefik ingress controller'
@@ -50,11 +56,13 @@ if ($ConfigureAzureTls) {
     $publicValues = Join-Path $PSScriptRoot 'New-PublicIngressValues.ps1'
     $hostsToPublish = (& $publicValues -Environment $e -ListHosts) -join ', '
     $action = "Publish $hostsToPublish on the internet at $($e.public_ip):443 ($($e.ingress_mode))"
-} elseif (!$SkipDatabase) {
+} elseif ($initializeDatabase) {
     $action += " and verify the FeatBit 6.1.5 scripts and initialize $($e.postgres_host)"
+} elseif (!$managedPostgres) {
+    Write-Host 'Skipping database setup for existing PostgreSQL. Verify the schema and application login before installing FeatBit.'
 }
 if (!$PSCmdlet.ShouldProcess($e.cluster_id, $action)) { return }
-if ($FeatBitRepo) { $FeatBitRepo = (Resolve-Path -LiteralPath $FeatBitRepo).ProviderPath }
+if ($initializeDatabase -and $FeatBitRepo) { $FeatBitRepo = (Resolve-Path -LiteralPath $FeatBitRepo).ProviderPath }
 
 $account = az account show --subscription $e.subscription_id -o json | ConvertFrom-Json
 if ($account.id -ne $e.subscription_id -or $account.tenantId -ne $e.tenant_id) {
@@ -118,7 +126,7 @@ helm upgrade --install traefik traefik @helmOptions --namespace traefik --values
 $ips = kubectl @k -n traefik get service traefik -o 'jsonpath={.status.loadBalancer.ingress[*].ip}'
 if ($ips -ne $e.ingress_ip) { throw "Expected an internal load balancer at $($e.ingress_ip). Check the Service and Azure permissions." }
 
-if (!$SkipDatabase) {
+if ($initializeDatabase) {
     $admin = $app = $null
     try {
         $admin = terraform $tf output -raw bootstrap_password | ConvertTo-SecureString -AsPlainText -Force
