@@ -22,7 +22,7 @@ Check [AKS access, ingress, DNS and TLS](existing-infrastructure.md#aks-and-netw
 | **Port** | Your instance's TLS port. The wizard defaults to `10000` for Azure Managed Redis. |
 | **Access key or password** | The Redis credential that returned `PONG`. Enter just the key or password. |
 | **Use TLS** | Leave enabled. |
-| **Allow administrative Redis commands** (1.0.5 wizard) | Leave unchecked unless the [readiness check](#redis-cluster-readiness) needs `CLUSTER INFO` and your Redis service permits it. |
+| **Allow administrative Redis commands** (1.0.6 wizard) | Leave unchecked unless the [readiness check](#redis-cluster-readiness) needs `CLUSTER INFO` and your Redis service permits it. |
 
 On **Review + create**, check the **Standard** tier, Redis hostname and port. After installation, [verify API and ELS health and an SDK flag update](operations.md#verify-the-installation).
 
@@ -30,11 +30,11 @@ On **Review + create**, check the **Standard** tier, Redis hostname and port. Af
 
 If `/health/liveness` returns 200 but `/health/readiness` returns 503, check the API and Evaluation Server (ELS) logs. When FeatBit detects a Redis cluster, readiness uses `CLUSTER INFO`. A single hostname can still lead to a cluster. Non-clustered Redis uses `PING` and normally needs no change.
 
-If the logs say `This operation is not available unless admin mode is enabled: CLUSTER`, confirm that your Redis provider and credentials permit `CLUSTER INFO`. In the 1.0.5 wizard, select **Redis → Standard → Allow administrative Redis commands**. This adds `,allowAdmin=true` to the API and ELS connection strings. The [Redis client option](https://github.com/StackExchange/StackExchange.Redis/blob/main/docs/Configuration.md#configuration-options) also enables other administrative commands. It grants no server permissions and cannot fix `NOPERM`, `NOAUTH` or a blocked command. Keep the password in the password field.
+If the logs say `This operation is not available unless admin mode is enabled: CLUSTER`, confirm that your Redis provider and credentials permit `CLUSTER INFO`. In the 1.0.6 wizard, select **Redis → Standard → Allow administrative Redis commands**. This adds `,allowAdmin=true` to the API and ELS connection strings. The [Redis client option](https://github.com/StackExchange/StackExchange.Redis/blob/main/docs/Configuration.md#configuration-options) also enables other administrative commands. It grants no server permissions and cannot fix `NOPERM`, `NOAUTH` or a blocked command. Keep the password in the password field.
 
 ### Change an existing Standard installation
 
-The 1.0.4 bundle does not read `externalRedis.allowAdmin`. Use the following procedure only with a bundle that supports it (starting with 1.0.5). In PowerShell, identify the installed extension and check its version first.
+The 1.0.4 bundle does not read `externalRedis.allowAdmin`. Use the following procedure only with a bundle that supports it (starting with 1.0.6). In PowerShell, identify the installed extension and check its version first.
 
 ```powershell
 $target = @(

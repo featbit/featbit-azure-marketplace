@@ -50,8 +50,8 @@ Once all three private routes work, [publish selected services](public-ingress.m
 
 Open **AKS → Settings → Extensions + applications → your FeatBit extension** to check the installed version and upgrade policy. The bundle version and FeatBit application version are separate.
 
-- **New installations with the 1.0.5 wizard** start with **Cluster → Enable automatic minor and patch upgrades** unchecked. Schedule [extension updates](https://learn.microsoft.com/azure/aks/deploy-extensions-az-cli) yourself, including security fixes. Check the box if you want Azure to apply new minor and patch versions automatically. This controls the FeatBit extension independently of AKS upgrades.
-- **Existing installations** keep their upgrade policy on an extension version update. The 1.0.4 wizard enabled automatic upgrades. Change that policy on the installed extension if you need a maintenance window. Reapplying the 1.0.5 ARM template is different. Pass your intended `autoUpgradeMinorVersion` and `redisAllowAdmin` values explicitly because both default to `false`.
+- **New installations with the 1.0.6 wizard** start with **Cluster → Enable automatic minor and patch upgrades** unchecked. Schedule [extension updates](https://learn.microsoft.com/azure/aks/deploy-extensions-az-cli) yourself, including security fixes. Check the box if you want Azure to apply new minor and patch versions automatically. This controls the FeatBit extension independently of AKS upgrades.
+- **Existing installations** keep their upgrade policy on an extension version update. The 1.0.4 wizard enabled automatic upgrades. Change that policy on the installed extension if you need a maintenance window. Reapplying the 1.0.6 ARM template is different. Pass your intended `autoUpgradeMinorVersion` and `redisAllowAdmin` values explicitly because both default to `false`.
 
 Check the release's database requirements before upgrading. The extension does not migrate your external PostgreSQL schema. Back up the database, test any required migrations and verify UI login, API health and SDK updates afterward. Keep your infrastructure and the existing extension in place for a normal version update.
 
