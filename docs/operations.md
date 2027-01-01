@@ -6,7 +6,7 @@
 
 1. Check that the AKS extension shows **Succeeded** and [the pods are ready](scaling.md#check-node-capacity-and-verify-changes).
 2. On the intended network, sign in at the UI hostname over HTTPS. Change default credentials before adding public access.
-3. Check that API and ELS each return HTTP 200 on `/health/liveness`. Verify an SDK receives a flag change and sends an event.
+3. Check that API and ELS each return HTTP 200 on both `/health/liveness` and `/health/readiness`. Verify an SDK receives a flag change and sends an event.
 
 **Existing infrastructure.** Use your own hostnames, addresses and kubeconfig. If you have no public routes, verify the names are unreachable from the internet. For selective public access, test allowed and blocked hosts as in the [ELS example](existing-infrastructure.md#publish-only-the-evaluation-server). Skip the Terraform commands and teardown.
 
@@ -48,7 +48,10 @@ Once all three private routes work, [publish selected services](public-ingress.m
 
 ## Updates
 
-Marketplace installs FeatBit as an AKS extension with automatic minor updates enabled by default. Review the installed version and update policy in **Extensions + applications**. If automatic updates are disabled, schedule an [extension update](https://learn.microsoft.com/azure/aks/deploy-extensions-az-cli) for your current plan. The bundle version and FeatBit application version are separate.
+Open **AKS → Settings → Extensions + applications → your FeatBit extension** to check the installed version and upgrade policy. The bundle version and FeatBit application version are separate.
+
+- **New installations with the 1.0.5 wizard** start with **Cluster → Enable automatic minor and patch upgrades** unchecked. Schedule [extension updates](https://learn.microsoft.com/azure/aks/deploy-extensions-az-cli) yourself, including security fixes. Check the box if you want Azure to apply new minor and patch versions automatically. This controls the FeatBit extension independently of AKS upgrades.
+- **Existing installations** keep their upgrade policy on an extension version update. The 1.0.4 wizard enabled automatic upgrades. Change that policy on the installed extension if you need a maintenance window. Reapplying the 1.0.5 ARM template is different. Pass your intended `autoUpgradeMinorVersion` and `redisAllowAdmin` values explicitly because both default to `false`.
 
 Check the release's database requirements before upgrading. The extension does not migrate your external PostgreSQL schema. Back up the database, test any required migrations and verify UI login, API health and SDK updates afterward. Keep your infrastructure and the existing extension in place for a normal version update.
 
@@ -58,6 +61,7 @@ Check the release's database requirements before upgrading. The extension does n
 | --- | --- |
 | Cluster missing from the wizard | Select the resource group that owns the AKS cluster and check your access. |
 | Extension or Helm times out | Check `kubectl -n featbit get pods` and namespace events. Inspect the affected pod's logs privately. Verify schema, application credentials, TLS and connectivity before retrying. |
+| API or ELS is live but unready with an admin-mode `CLUSTER` error | Check [Redis Cluster readiness](postgresql-and-redis.md#redis-cluster-readiness) and the Redis service's command permissions. |
 | UI opens but sign-in fails | Check that the **browser** resolves the API hostname, trusts its certificate and can reach it. A UI-only tunnel cannot reach a private API by itself. |
 | SDK connects but misses updates | Check the ELS hostname, WebSocket upgrade handling, idle timeouts and reconnection. |
 | A private service answers on the public IP | Inspect public ingress classes, wildcard routes and default backends. Remove unintended routes and retest against the IP. Removing DNS alone is insufficient. |
